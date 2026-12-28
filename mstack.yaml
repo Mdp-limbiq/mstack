@@ -1,0 +1,37 @@
+format: "2.0"
+base: main
+prepare: npm ci
+prepare_inputs:
+  - package.json
+  - package-lock.json
+checks:
+  quick: npm run check
+  full: npm run verify:touched
+  timeout_minutes: 40
+judges:
+  - mstack.yaml
+  - package.json
+  - vitest.config.ts
+  - build.mjs
+  - test/support
+  - scripts/verify-touched.mjs
+product:
+  - command
+danger:
+  - src/dsh/accounts
+  - src/core/accounts
+  - src/dsh/isolation
+  - src/programs/setup
+  - src/core/releases
+  - src/core/program/caller.ts
+  - src/core/tree
+  - src/core/schema/secrets.ts
+  - providers.yaml
+danger_infrastructure:
+  - build.mjs
+  - src/core/infrastructure
+documents:
+  - docs/
+  - README.md
+merge:
+  push: none

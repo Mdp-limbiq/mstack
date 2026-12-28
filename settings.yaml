@@ -1,0 +1,52 @@
+# A project may name just the settings it changes under settings in mstack.yaml.
+duties:
+  attempts: 3 # Turns per role before passing a duty up, including its first message.
+  reminder_seconds: 0 # Wait after an unfinished turn before reminding the role.
+  poll_seconds: 30 # Look for duties again even when nothing changed.
+  retry_seconds: 10 # First rest after a failed turn, delivery or job.
+  max_retry_seconds: 600 # Stop doubling the rest at this length.
+  delivery_failures: 3 # Report this many consecutive delivery failures.
+  turn_failures: 5 # Report this many consecutive failed turns.
+  restart_seconds: 1 # Wait before restarting a failed service or dsh.
+  restart_failures: 3 # Pause a supervisor service or dsh after this many stops.
+  restart_window_minutes: 10 # Count stops within this time.
+  restart_pause_minutes: 10 # Wait this long after repeated stops.
+  resume_seconds: 60 # Count a crash this soon after resuming a session.
+  resume_failures: 2 # Pass duties up after this many consecutive crashes on resume.
+  opening_failures: 2 # Pass duties up after this many consecutive crashes opening a new session.
+  lost_seconds: 60 # Wait this long before returning a delivery that began no turn.
+  silent_minutes: 60 # Cut a silent turn with no tool running so its work can be tried again.
+  long_turn_minutes: 240 # Flag a turn that has run this long.
+admission:
+  cores_per_run: 6 # Divide the core count by this to limit concurrent checks.
+  start_seconds: 180 # Separate starts while other checks run.
+  load_per_core: 0.66 # Hold additional full checks at this one-minute load per core.
+  reserve_percent: 25 # Leave this share of RAM free for the system.
+  reserve_mib: 4096 # Leave at least this much RAM free for the system.
+  session_mib: 10 # Reserve this much RAM per session.
+  initial_mib: 1024 # Reserve this much RAM before enough runs have been measured.
+  samples: 20 # Require this many measurements before estimating memory.
+  history: 200 # Look back this many measurements for each kind of run.
+  percentile: 95 # Estimate RAM from this percentile of measured peaks.
+  promote_minutes: 15 # Move a waiting request up one class after each interval.
+  wait_seconds: 30 # Forget a waiting request that has not renewed within this time.
+  renew_seconds: 20 # Renew a waiting request when this much time remains.
+  lease_hours: 24 # Machine only. All projects read the last grant time from the same lease duration.
+hours:
+  environment_minutes: 60 # Check the environments of running processes for exposed secrets.
+  night_minutes: 30 # Check whether the daily backup and cleanup are due.
+  checks_minutes: 30 # Check whether the weekly report on test times is due.
+  save_minutes: 10 # Save work that roles have not committed.
+kept:
+  copies: 7 # Keep this many daily database copies.
+  call_days: 30 # Keep calls and their results for at least this many days.
+  retention_days: 90 # Initial cleanup age in days. A project override takes precedence over project.yaml.
+  orphan_hours: 24 # Keep unfinished temporary files and workspaces at least this long.
+  event_page: 500 # Read events in batches of this many. All events stay in the store.
+  evidence_characters: 6000 # Send a reference instead of request evidence at this length.
+  bus_messages: 50000 # Rotate the bus log above this count when quiet.
+  service_log_lines: 20 # Include this many recent log lines when dsh or the bus fails.
+  log_lines: 40 # Take this many lines from the end of a check log.
+  log_characters: 6000 # Limit the redacted check log excerpt to this many characters.
+  repair_tokens: 100000 # Start a repair in a fresh conversation above this size.
+  idle_minutes: 5 # Close an unused session after this long, keeping its conversation.

@@ -1,0 +1,37 @@
+{
+  "name": "mstack",
+  "version": "2.0.3",
+  "description": "A team of agents that carries a project from what its owner asked to a result that holds",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": "^24.22.3 || >=26.13.1" },
+  "bin": { "mstack": "dist/mstack.mjs" },
+  "files": ["dist", "guidance", "providers.yaml", "settings.yaml"],
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "effect-tsgo tsc -p .",
+    "test": "vitest run",
+    "texts": "node scripts/texts.ts",
+    "verify": "npm run check && npm run build && npm test",
+    "verify:touched": "node scripts/verify-touched.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-log-export": "0.3.0-rc.4",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@vercel/board": "0.87.1"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@effect/sql-sqlite-node": "4.2.1",
+    "@effect/tsgo": "0.79.0",
+    "@effect/vitest": "4.2.1",
+    "@types/node": "26.6.12",
+    "effect": "4.2.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}

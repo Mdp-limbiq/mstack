@@ -1,0 +1,65 @@
+# The rows of dsh's base that a profile of mstack changes. src/dsh/profile/write.ts adds the ones that close the secrets
+# to the roles (src/dsh/isolation), the models and the presets.
+# A row of a patch takes the place of the whole `config` of the one with the same id.
+
+# The base does not bring it. The runbooks are its tasks, and no role has a tool for it
+- insert: [{ id: schedule, name: "@deepseek-ai/dsh-schedule" }]
+# Nor this one. The times of each session are for the digest: src/dsh/roles/times.ts
+- insert: [{ id: session-stats, name: "@deepseek-ai/dsh-session-stats" }]
+
+# The keys and the sign-ins are of the computer and change with the account of each session: src/dsh/accounts. The ones that
+# dsh would keep by itself, and its own way to an account, are off
+- { id: credentials, disabled: true }
+- { id: deepseek-account, disabled: true }
+- { id: llm-deepseek-account, disabled: true }
+# A search of the web is with the account and the model of its session: src/dsh/accounts/search.ts
+- { id: web, config: { searchProvider: mstack, fetchProvider: http } }
+- { id: web-search-deepseek, disabled: true }
+- { id: web-deepseek-api, disabled: true }
+# The shell of a role says whose it is: src/dsh/roles/shell.ts
+- { id: bash-sandbox, disabled: true }
+
+# A model call for each session and two uploads that mstack does not want
+- { id: session-title-llm, disabled: true }
+- { id: session-telemetry-otel, disabled: true }
+- { id: session-log-deepseek, config: { enabled: false } }
+# The profile is not edited while dsh runs, and no role adds plugins
+- { id: hmr, disabled: true }
+- { id: plugin-manager, disabled: true }
+
+# With these rows on, every session has them. What a role has is in its preset
+- { id: tool-plugin-manager, disabled: true }
+- { id: tool-bash, disabled: true }
+- { id: tool-jobs, disabled: true }
+- { id: tool-fs, disabled: true }
+- { id: tool-fs-search, disabled: true }
+- { id: tool-skill, disabled: true }
+- { id: tool-goal, disabled: true }
+- { id: tool-subagent, disabled: true }
+- { id: tool-subagent-control, disabled: true }
+- { id: tool-subagent-fork, disabled: true }
+- { id: tool-workflow, disabled: true }
+- { id: tool-agent-team, disabled: true }
+- { id: tool-todo, disabled: true }
+- { id: tool-web, disabled: true }
+- { id: tool-result-pruner, disabled: true }
+- { id: skill-filesystem, disabled: true }
+- { id: command-goal, disabled: true }
+- { id: command-compact, disabled: true }
+- { id: compaction-basic, disabled: true }
+- { id: plan-mode, disabled: true }
+- { id: workflow-ptc, disabled: true }
+# mstack puts CLAUDE.md and AGENTS.md of the base in the prompt. dsh would read the ones that a writer edited
+- { id: agent-instructions, disabled: true }
+
+# The checks, the merge and the others of mstack are jobs with no owner, and dsh allows ten for each owner. Admission says
+# how many run
+- { id: jobs, config: { maxConcurrentJobsPerOwner: 1000 } }
+
+# A child has no children.
+- { id: subagent, config: { maxDepth: 1, maxActiveSubagents: 64 } }
+
+# What is outside of the rule fails, and nobody is asked
+- { id: permission, config: { presets: { workspace-write: { sandbox: workspace-write, approval: never } } } }
+- { id: approval, config: { policy: never } }
+- { id: agent-preset-registry, disabled: false, config: { default: none } }

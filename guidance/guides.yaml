@@ -1,0 +1,16 @@
+# Which guides of `guidance/work/` each role sees. A role opens one by its name; the rest are not offered to it.
+format: "2.0"
+guides:
+  general-cto: [adopt-a-project, architecture-reading, change-level, fix, owner, plan, repeated-mistake, start-a-project, understand]
+  line-cto: [architecture-reading, fix, owner, plan, prototype, repeated-mistake, understand]
+  infrastructure-cto: [adopt-a-project, architecture, architecture-inventory, architecture-reading, architecture-target, fix, owner, plan, production-credentials, repeated-mistake, understand]
+  writer: [engineering, feature, fix, module-shape, owner, reshape, speed, typescript, understand, writing]
+  reviewer: [engineering, formal-model, owner, product, product-check, production-credentials, review, typescript]
+  researcher: [owner]
+  architect: [architecture, architecture-inventory, architecture-reading, architecture-target, diagrams, formal-model, owner, prototype]
+  architecture-reviewer: [architecture, architecture-inventory, architecture-target, owner, production-credentials, review]
+  documenter: [owner, writing]
+  operator: [fix, owner]
+  product: [owner, product, prototype]
+  controller: [adopt-a-project, change-level, diagrams, interview, owner]
+  portfolio-controller: [adopt-a-project, change-level, diagrams, interview, owner]

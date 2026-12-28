@@ -1,0 +1,30 @@
+# A clean Linux for test/linux/run.sh, with systemd as its first process. From the folder of the repository:
+#
+#   docker build -f test/linux/Containerfile -t mstack-linux .
+#   docker run -d --name mstack-linux --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock mstack-linux
+#   docker exec -u mstack mstack-linux sh /home/mstack/mstack/test/linux/run.sh
+#   docker rm -f mstack-linux
+#
+# `--privileged`, because systemd has to make its cgroups and bubblewrap its own /proc, and a container closes both. It is
+# for a computer of one's own, and with nothing else inside. With podman: the same, and `--systemd=always`.
+FROM docker.io/library/node:26.13.1-trixie-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus dbus-user-session libpam-systemd \
+      bubblewrap git python3 openssl procps ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# With linger from the start, as `loginctl enable-linger` leaves it: in a container nobody signs in
+RUN useradd --create-home --shell /bin/bash mstack \
+    && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/mstack \
+    && install -d -o mstack -g mstack /home/mstack/mstack
+
+USER mstack
+WORKDIR /home/mstack/mstack
+COPY --chown=mstack:mstack package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY --chown=mstack:mstack . .
+
+USER root
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

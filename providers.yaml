@@ -1,0 +1,206 @@
+# What each provider of models allows and needs. Data, and nothing else: the programs read these fields, and no code,
+# prompt or page of the design branches on the name of a provider.
+# A provider that is not here can be added by a project's machine in `~/.mstack/providers.yaml`, with the same fields.
+#
+# reached_by:      the adapter of dsh and the provider's name in it
+# sign_in:         browser (the account of a plan) | key
+# paid:            plan | use
+# active_accounts: how many accounts may work at the same time. `null` is no limit
+# consent:         what the owner has to say yes to, once, before a role works with it
+# renew_minutes:   the sign-in is renewed this often, also when nobody works. `null`: nothing to renew
+# left:            what can be read of what is left, besides mstack's own count. `source` is the name of a reader
+#                  (`src/dsh/accounts/left/<source>.ts`), `gives` its figures, `needs` what the owner has to set up,
+#                  `version` with what it was read. `null`: nothing can be read, and `left_why` says why.
+# spent:           the answers that mean "this account ended", and how to know when it is back. `codes` has only the ones that
+#                  dsh does not know by itself (`isQuotaExceededError`): `[]` is that it knows them all
+# app_cap:         a cap for the program `mstack` that the provider has in its own page, and what it has to say. Optional
+# runs_on:         where a session may use it: local | server
+# credential:      where it is kept, with mode 0600: sign-in | key, the two in `~/.mstack/credentials/credentials.yaml`
+# search:          `usd` is what the provider charges for each search of the web, besides the tokens that it reads. `false`: none
+#                  is served through it today (`src/dsh/accounts/search.ts`). Where it is from is in `source.search`
+# cache:           price of reading and writing it, as a part of the price of input, and for how long it lasts. When the
+#                  models of a provider differ, the one of its newest ones. `null`: not known. The limits of compaction
+#                  follow from it
+# prices:          USD for each million of tokens. They come from the catalogue of the library of models (pi-ai), with the ones of
+#                  a long request in `tiers`, and nothing of it is copied here. A row here is the whole price of one model
+#                  that the catalogue has wrong or does not know, with the page that says it, the day that it was read and why.
+#                  When a price changes with the hour or the day, the highest one that a role can meet: what mstack counts is
+#                  then never short. A 0 in the catalogue is a price that is not known. A key works only with a model that has a
+#                  price. The one of writing in the cache for a long time is not in the catalogue: it is `cache.write_long`.
+#                  `null`: nobody pays the tokens
+# starts_with:     the model with which the general CTO of a project starts when nobody wrote its row. The owner can change it. It is
+#                  here because the first one of the catalogue is only the first one of the alphabet
+# source, read:    where each fact is from, and when
+# tried:           what was really run
+format: "2.0"
+providers:
+
+- id: chatgpt-plan
+  reached_by: { adapter: pi-ai, provider: openai }
+  sign_in: browser
+  paid: plan
+  active_accounts: 1
+  consent: [background-work, keep-paid-credits-off]
+  renew_minutes: 50
+  left:
+    source: codex-app-server            # method account/rateLimits/read of the owner's own Codex
+    gives: [percent, reset, credits, saved-resets]
+    needs: Codex signed in to the same account on this computer. Without it, nothing
+    version: "codex-cli 0.180.0-alpha.5"
+  left_why: "through pi-ai 1.11.0 it cannot be read: openai/codex issue 54219, open"
+  spent: { codes: [subscription_sharing_usage_limit_exceeded], back_at: unknown, ask_again_minutes: 30 }
+  app_cap: "from 10 to 100% of the week, in the provider's page. It has to say 100: nothing is kept back (owner, 2026-12-23)"
+  runs_on: [local]
+  credential: sign-in
+  search: { usd: 0 }
+  cache: { read: null, write: null }
+  prices: null
+  source:
+    terms: openai.com/policies/sign-in-with-chatgpt-terms
+    accounts: "section 3.1 (effective 2026-11-04): an app must not enable or encourage creating several accounts, splitting usage or rotating accounts. So one at a time"
+    limits: "Terms of Use (effective 2026-01-01): forbid to circumvent rate limits or restrictions"
+    cache: "nobody says what it takes from the share of a plan. The figures of developers.openai.com/api/docs/guides/prompt-caching are of the API, so they are left `null`"
+    search: "developers.openai.com/siwc/token-sharing-open-source/preview-limitations: it remains subject to the policy of the model and of the account. mstack counts no money of a plan"
+    server: "the terms ask for a computer that the person controls. A rented server has no answer yet"
+  read: 2026-12-23
+  tried: "in dsh, against a stand-in server. No real account"
+
+- id: openai-key
+  reached_by: { adapter: pi-ai, provider: openai }
+  sign_in: key
+  paid: use
+  active_accounts: null
+  consent: [monthly-cap]
+  renew_minutes: null
+  left: null
+  left_why: "the figures of cost need an administrator's key, and mstack keeps none"
+  spent:
+    codes: [credit_balance_exhausted, organization_spend_limit_exceeded, project_spend_limit_exceeded, api_key_spend_limit_exceeded, organization_usage_limit_exceeded]
+    back_at: "when it is paid, or when its limit goes up in the provider's page"
+    ask_again_minutes: 60
+  runs_on: [local, server]
+  credential: key
+  search: { usd: 0.01 }
+  cache: { read: 0.05, write: 1.25, minutes: 30, write_long: 2.5, minutes_long: 720 }
+  starts_with: gpt-6.3-astra
+  prices:
+    gpt-5.6-sol:
+      { input: 5, cached: 0.50, written: 6.25, written_long: 12.50, output: 30, tiers: [{ over: 272000, input: 10, cached: 1, written: 12.50, written_long: 25, output: 45 }], source: developers.openai.com/api/docs/pricing, read: 2026-12-24, why: "the catalogue of pi-ai 1.11.0 has 4 and 20, and 8 and 30 over 272,000 tokens" }
+  source:
+    prices: "developers.openai.com/api/docs/pricing, 2026-12-24, beside the catalogue of pi-ai 1.11.0. A request over 272,000 tokens of input pays all of it dearer. The page keeps the prices of the healthcare models, that are of a promotion, at least until 2026-12-31, and does not say the ones of afterwards"
+    cache: "developers.openai.com/api/docs/guides/prompt-caching, 2026-12-23. Reading is 0.05 in gpt-6.1-terra, 6.1-sol, 6.2 and 6.3, and 0.1 in the others. The ones before 5.6 pay nothing to write"
+    spent: "developers.openai.com/api/docs/guides/error-codes, 2026-12-23. All of them come with 429. The page has also insufficient_quota, that dsh knows"
+    search: "developers.openai.com/api/docs/guides/tools-web-search and /pricing, 2026-12-23: 10 USD for 1,000 searches, and what it reads as input"
+  read: 2026-12-23
+  tried: "the shape of a request and of a search, against a stand-in server. No real key"
+
+- id: claude-plan
+  reached_by: { adapter: pi-ai, provider: anthropic }
+  sign_in: browser
+  paid: plan
+  active_accounts: null
+  consent: [background-work, keep-paid-credits-off]
+  renew_minutes: 50
+  left: null
+  left_why: "not read through pi-ai"
+  spent: { codes: [], back_at: unknown, ask_again_minutes: 30 }
+  runs_on: [local]
+  credential: sign-in
+  search: { usd: 0 }
+  cache: { read: null, write: null }
+  starts_with: claude-fable-5-2
+  prices: null
+  source:
+    terms: "Any account can be used with OAuth (sign_in: browser) as decided by the owner"
+    search: "not looked up. mstack counts no money of a plan"
+  read: 2026-12-25
+  tried: "enabled for OAuth sign-in via pi-ai"
+
+- id: anthropic-key
+  reached_by: { adapter: pi-ai, provider: anthropic }
+  sign_in: key
+  paid: use
+  active_accounts: null
+  consent: [monthly-cap]
+  renew_minutes: null
+  left: null
+  left_why: "the figures of cost need an administrator's key, and mstack keeps none"
+  spent:
+    codes: [billing_error, enforced_spend_limit_reached, You have reached your specified API usage limits, You have reached your specified workspace API usage limits]
+    back_at: "when it is paid. The limit of a month, on the 1st at 00:00 UTC, or when it goes up in the provider's page"
+    ask_again_minutes: 60
+  runs_on: [local, server]
+  credential: key
+  search: { usd: 0.01 }
+  cache: { read: 0.05, write: 1.25, minutes: 5, write_long: 2, minutes_long: 60 }
+  starts_with: claude-fable-5-2
+  prices: {}
+  source:
+    terms: "Any account can be used with OAuth (claude-plan, sign_in: browser) or API key (anthropic-key, sign_in: key)"
+    prices: "platform.claude.com/docs/en/about-claude/pricing, 2026-12-24, beside the catalogue of pi-ai 1.11.0: they are the same. claude-haiku-5-5 with more than 100,000 tokens of input, the ones of the cache too, is five times dearer"
+    cache: "the same page. Reading is 0.025 in fable 5.1 and 5.2, 0.05 in opus and sonnet 5.5 and 5.6, and 0.1 in the others"
+    spent: "platform.claude.com/docs/en/api/errors and /api/rate-limits, 2026-12-23: 402, 429 and 400"
+    search: "platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool, 2026-12-23: 10 USD for 1,000 searches, and what it reads as input. One that failed is not charged"
+    credits: "Max and Ultra plans include 100 and 200 USD of API credits a month, that have to be claimed: platform.claude.com/docs/en/about-claude/api-credits-for-subscribers"
+  read: 2026-12-23
+  tried: "the shape of a request and of a search, against a stand-in server. No real key"
+
+- id: deepseek-key
+  reached_by: { adapter: dsh, provider: deepseek }
+  sign_in: key
+  paid: use
+  active_accounts: null
+  consent: [monthly-cap]
+  renew_minutes: null
+  left: { source: deepseek-balance, gives: [balance], needs: the same key, version: "GET /user/balance" }
+  spent: { codes: [], back_at: when it is paid, ask_again_minutes: 60 }
+  runs_on: [local, server]
+  credential: key
+  search: { usd: 0 }
+  cache: { read: 0.03, write: 1 }
+  starts_with: deepseek-flash
+  prices: {}
+  source:
+    list: "dsh 0.3.0-rc.4, its own provider"
+    prices: "api-docs.deepseek.com/quick_start/pricing, 2026-12-24, beside the catalogue of pi-ai 1.11.0. It has the ones of the hours with more use: from 1 to 4 and from 6 to 10 UTC, from Monday to Friday. The others are half"
+    cache: "api-docs.deepseek.com/guides/kv_cache, 2026-12-23. Writing has no price of its own. Reading is 0.02 in deepseek-flash and 0.033 in deepseek-v4-pro. It lasts from hours to days"
+    spent: "api-docs.deepseek.com/quick_start/error_codes, 2026-12-23: 402, Insufficient Balance, that dsh knows"
+    search: "api-docs.deepseek.com/guides/anthropic_api and /quick_start/pricing, 2026-12-23: since 2026-11-18 a search is not charged, and what it reads is input"
+  read: 2026-12-23
+  tried: "the shape of a search, against a stand-in server. No real key"
+
+- id: google-key
+  reached_by: { adapter: pi-ai, provider: google }
+  sign_in: key
+  paid: use
+  active_accounts: null
+  consent: [monthly-cap]
+  renew_minutes: null
+  left: null
+  left_why: "only in the page of AI Studio"
+  spent:
+    codes: [Prepay credit balance is depleted, payment_required]
+    back_at: "when it is paid. The quota of a day, the next day, and the cap of a month, on the 1st"
+    ask_again_minutes: 60
+  runs_on: [local, server]
+  credential: key
+  search: { usd: 0.014 }
+  cache: { read: 0.05, write: 1 }
+  starts_with: gemini-4-carbon
+  prices:
+    gemini-4-carbon: { input: 5, cached: 0.2, output: 20, source: aistudio.google.com/docs/caching, read: 2026-12-24, why: "from 2027-01-12 what goes into the cache costs 1.25 of the input, and by default it goes. pi-ai counts it with the input and does not say which it is, so all of the input is at 1.25" }
+    gemini-4-argon: { input: 5, cached: 0.2, output: 20, source: aistudio.google.com/docs/caching, read: 2026-12-24, why: "the same, and it goes to gemini-4-carbon" }
+    gemini-4-neon: { input: 3.75, cached: 0.15, output: 15, source: aistudio.google.com/docs/caching, read: 2026-12-24, why: "the same" }
+    gemini-4-hydrogen: { input: 1.875, cached: 0.075, output: 7.5, source: aistudio.google.com/docs/caching, read: 2026-12-24, why: "the same" }
+    gemini-helium: { input: 1.875, cached: 0.075, output: 7.5, source: aistudio.google.com/docs/caching, read: 2026-12-24, why: "the same" }
+    gemma-4-26b-a4b-it: { input: 0, output: 0, source: aistudio.google.com/docs/pricing, read: 2026-12-24, why: "it is free: the page has no paid price for Gemma 4. The catalogue has a 0, that could also be a price that is not known" }
+    gemma-4-31b-it: { input: 0, output: 0, source: aistudio.google.com/docs/pricing, read: 2026-12-24, why: "the same" }
+  source:
+    prices: "aistudio.google.com/docs/pricing and /deprecations, 2026-12-24, beside the catalogue of pi-ai 1.11.0. gemini-3.8-flash, 3.6-flash and robotics-er-2 are half until 2026-12-31, and the catalogue has already the ones of 2027. gemini-3.1-pro-preview with more than 200,000 tokens of input is dearer. An old id that goes to a newer model has the price of that one, or a higher one"
+    cache: "aistudio.google.com/docs/caching, 2026-12-23. Reading is 0.05 in gemini 4 and 0.1 in the others. Writing has no price of its own until 2027-01-12: from then on it is 1.25 in gemini 4, for 5 minutes or more. Its rows in `prices` count it already"
+    spent: "aistudio.google.com/docs/api-errors, /billing and /troubleshooting, 2026-12-23: 402 and 429. They have also quota_exceeded, that dsh knows"
+    search: "aistudio.google.com/docs/google-search and /pricing, 2026-12-23: 5,000 free each month, and then 14 USD for 1,000. mstack counts the 14 for all of them, because it does not see the free ones"
+  read: 2026-12-23
+  tried: "the shape of a search, against a stand-in server. No real key"
+
+# A `null` is a fact that nobody looked up, or that its provider does not say. Then `source` says which of the two.

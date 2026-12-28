@@ -1,0 +1,12 @@
+id: line-cto
+# The tokens at which its conversation is made short inside a turn
+compact_at: 120000
+plugins:
+  - { id: tool-bash, name: "@deepseek-ai/dsh-tool-bash" }
+  - { id: tool-jobs, name: "@deepseek-ai/dsh-tool-jobs" }
+  - { id: tool-fs, name: "@deepseek-ai/dsh-tool-fs" }
+  - { id: tool-fs-search, name: "@deepseek-ai/dsh-tool-fs-search", config: { sampleOverCapGlobResults: false } }
+  - { id: tool-skill, name: "@deepseek-ai/dsh-tool-skill" }
+  - { id: tool-web, name: "@deepseek-ai/dsh-tool-web" }
+  - { id: tool-subagent, name: "@deepseek-ai/dsh-tool-subagent", config: { provider: spawn, agentPreset: scout, maxDepth: 1 } }
+  - { id: guides, name: mstack-in-dsh/guides, config: { role: line-cto } }

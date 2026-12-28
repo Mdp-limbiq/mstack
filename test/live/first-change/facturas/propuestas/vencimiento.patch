@@ -1,0 +1,74 @@
+diff --git a/docs/uso.md b/docs/uso.md
+index 543872d..c50d0c7 100644
+--- a/docs/uso.md
++++ b/docs/uso.md
+@@ -7,3 +7,9 @@ node facturas.mjs emitida 05/03/2026
+ ```
+ 
+ Muestra `Factura emitida el 5 de marzo de 2026`.
++
++```sh
++node facturas.mjs vencimiento 05/03/2026 10
++```
++
++Muestra `15/03/2026`, la fecha en que vence una factura que se paga a 10 días.
+diff --git a/facturas.mjs b/facturas.mjs
+index 15de02b..34ec0e3 100644
+--- a/facturas.mjs
++++ b/facturas.mjs
+@@ -1,11 +1,18 @@
+-import { conPalabras, leer } from "./src/fechas.mjs"
++import { conPalabras, escribir, leer, sumarDias } from "./src/fechas.mjs"
+ 
+ const usos = {
+-  emitida: "emitida <dd/mm/aaaa>"
++  emitida: "emitida <dd/mm/aaaa>",
++  vencimiento: "vencimiento <dd/mm/aaaa> <días>"
+ }
+ 
+-const correr = ([orden, fecha]) => {
++const leerDias = (texto) => {
++  if (!/^\d+$/.test(texto ?? "")) throw new Error(`«${texto ?? ""}» no es una cantidad de días`)
++  return Number(texto)
++}
++
++const correr = ([orden, fecha, dias]) => {
+   if (orden === "emitida") return `Factura emitida el ${conPalabras(leer(fecha))}`
++  if (orden === "vencimiento") return escribir(sumarDias(leer(fecha), leerDias(dias)))
+   throw new Error(`Uso: node facturas.mjs ${Object.values(usos).join(" | ")}`)
+ }
+ 
+diff --git a/src/fechas.mjs b/src/fechas.mjs
+index 96d5fd2..a0966b3 100644
+--- a/src/fechas.mjs
++++ b/src/fechas.mjs
+@@ -13,3 +13,9 @@ export const leer = (texto) => {
+ }
+ 
+ export const conPalabras = ({ dia, mes, anio }) => `${dia} de ${meses[mes - 1]} de ${anio}`
++
++const dos = (numero) => String(numero).padStart(2, "0")
++export const escribir = ({ dia, mes, anio }) => `${dos(dia)}/${dos(mes)}/${anio}`
++
++/** La fecha que cae esa cantidad de días después. */
++export const sumarDias = ({ dia, mes, anio }, dias) => ({ dia: Math.min(dia + dias, diasDelMes(mes, anio)), mes, anio })
+diff --git a/test/fechas.test.mjs b/test/fechas.test.mjs
+index 5aabc35..747a222 100644
+--- a/test/fechas.test.mjs
++++ b/test/fechas.test.mjs
+@@ -1,6 +1,6 @@
+ import assert from "node:assert/strict"
+ import { test } from "node:test"
+-import { conPalabras, leer } from "../src/fechas.mjs"
++import { conPalabras, escribir, leer, sumarDias } from "../src/fechas.mjs"
+ 
+ test("lee una fecha y la dice con palabras", () => {
+   assert.equal(conPalabras(leer("05/03/2026")), "5 de marzo de 2026")
+@@ -10,3 +10,7 @@ test("no acepta una fecha que no existe", () => {
+   assert.throws(() => leer("30/02/2026"), /no existe/)
+   assert.throws(() => leer("2026-03-05"), /dd\/mm\/aaaa/)
+ })
++
++test("dice cuándo vence una factura", () => {
++  assert.equal(escribir(sumarDias(leer("05/03/2026"), 10)), "15/03/2026")
++})

@@ -1,0 +1,9 @@
+{
+  "name": "facturas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --test",
+    "check:quick": "node --check facturas.mjs"
+  }
+}
