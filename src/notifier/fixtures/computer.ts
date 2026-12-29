@@ -84,7 +84,9 @@ export const makeComputer = Effect.fnUntraced(function*(dist: string, options: W
     env,
     mstack,
     said: notifier.said,
-    launchNotifier: notifier.launch,
+    /** The chat can start its first wait as soon as the notifier holds its lease. */
+    launchNotifier: Effect.andThen(Effect.sync(notifier.launch), inMachine(Effect.flatMap(MachineStore, (machine) =>
+      machine.waitFor(machine.row("lease", { name: "notifier" }))))),
     /** `kill -9`, and launchd starts it again. */
     killNotifier: notifier.kill,
 

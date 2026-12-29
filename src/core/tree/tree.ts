@@ -9,7 +9,8 @@ import { nextExpiry } from "../schema/records/rules-yaml.ts"
 import { Files, Git } from "../services/platform.ts"
 import { Records } from "../services/records.ts"
 import { Tree } from "../services/tree.ts"
-import type { MergeWithBase } from "../services/tree.ts"
+import type { CheckYaml, MergeWithBase } from "../services/tree.ts"
+import { checksFor } from "./check-yaml.ts"
 import { finishPublish } from "./finish-publish.ts"
 import { baseNow, publish } from "./publish.ts"
 
@@ -46,8 +47,8 @@ const make = Effect.gen(function*() {
       : { _tag: "Conflict", base: now, files: merged.files }) satisfies MergeWithBase
   })
 
-  const key = Effect.fnUntraced(function*(tree: Commit, suite: Suite) {
-    const yaml = yield* records.mstackYaml()
+  const key = Effect.fnUntraced(function*(tree: Commit, suite: Suite, selected?: CheckYaml) {
+    const { source, yaml } = selected ?? (yield* checksFor({ ...where, records }, tree))
     const command = yaml.checks[suite]
     if (command === undefined) {
       return yield* new Refused({
@@ -60,7 +61,9 @@ const make = Effect.gen(function*() {
     const rules = (yield* records.find("rules"))?.value.header
     const until = rules === undefined ? undefined : nextExpiry(rules, today)
     return TreeKey.make(sha256(canonical({
-      tree: yield* git.treeWithout(project, tree, yaml.ignore_paths ?? []),
+      // Keep ordinary keys compatible. A first check or a trial must include even an ignored mstack.yaml.
+      tree: yield* git.treeWithout(project, tree, source === "base" ? yaml.ignore_paths ?? [] : []),
+      ...(source === "base" ? {} : { source, prepare: yaml.prepare, inputs: yaml.prepare_inputs, checks: yaml.checks }),
       command,
       tools: yield* tools,
       until: until ?? null

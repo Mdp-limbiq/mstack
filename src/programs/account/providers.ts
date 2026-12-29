@@ -3,6 +3,7 @@ import { compactAt, compactBetweenTurnsAt, stretchOf } from "../../core/accounts
 import { nameOf } from "../../core/program/caller.ts"
 import { program } from "../../core/program/contract.ts"
 import { accountProviders } from "../../core/program/contracts/account/providers.ts"
+import { projectIfHere } from "../../core/program/find-place.ts"
 import { Place } from "../../core/program/place.ts"
 import { printYaml } from "../../core/schema/codec.ts"
 import type { Provider } from "../../core/schema/machine/index.ts"
@@ -36,11 +37,15 @@ const pricesIn = (prices: Provider["prices"]) =>
 /** For a role, the ones that its project can use. The owner sees all: an account is opened for one of them. */
 const allOf = Effect.fnUntraced(function*(isRole: boolean) {
   const accounts = yield* Accounts
+  if (!isRole) {
+    yield* projectIfHere
+    return yield* accounts.providers
+  }
   const { name } = yield* (yield* Place).project
   const { accounts: saved, pools } = yield* accounts.file
   const open = new Set(Object.values(pools).filter(({ projects }) => projects === "all" || projects.some((one) => one === name)).map(({ account }) => account))
   const used = new Set(saved.filter(({ id }) => open.has(id)).map(({ provider }) => provider))
-  return (yield* accounts.providers).filter(({ id }) => !isRole || used.has(id))
+  return (yield* accounts.providers).filter(({ id }) => used.has(id))
 })
 
 export default program(accountProviders, {

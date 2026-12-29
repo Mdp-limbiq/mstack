@@ -20,7 +20,7 @@ describe("settings.yaml", () => {
       duties: { attempts: 3, reminder_seconds: 0, retry_seconds: 10 },
       admission: { cores_per_run: 6, start_seconds: 180, load_per_core: 0.66 },
       hours: { environment_minutes: 60, night_minutes: 30, checks_minutes: 30, save_minutes: 10 },
-      kept: { copies: 7, call_days: 30, retention_days: 90, log_lines: 40, log_characters: 6000 }
+      kept: { copies: 7, call_days: 30, retention_days: 90, prepared_days: 3, log_lines: 40, log_characters: 6000 }
     })
   })
 
@@ -44,7 +44,8 @@ describe("settings.yaml", () => {
       ["admission", "cores_per_run", 5, "6 to 64"],
       ["admission", "load_per_core", 0.81, "0.1 to 0.66"], ["admission", "start_seconds", 0, "180 to 900"],
       ["hours", "environment_minutes", 61, "15 to 60"],
-      ["kept", "call_days", 1, "30 to 365"], ["kept", "orphan_hours", 23, "24 to 720"]
+      ["kept", "call_days", 1, "30 to 365"], ["kept", "orphan_hours", 23, "24 to 720"],
+      ["kept", "prepared_days", 0, "1 to 365"], ["kept", "prepared_days", 366, "1 to 365"]
     ] as const) {
       const result = readYamlFile(yamlFiles.mstack, printYaml({ ...defaultMstackYaml, settings: { [group]: { [key]: value } } }))
       if (Result.isSuccess(result)) throw new Error(`accepted ${group}.${key}`)

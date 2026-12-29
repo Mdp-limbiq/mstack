@@ -74,7 +74,7 @@ describe("the bundle", () => {
   it("runs a program, and says what it does not have", () => {
     const echo = mstack(["sample", "echo"], { input: "$1500 \"x\"\n", env: { SAMPLE_CALLS: join(home, "calls-of-echo") } })
     expect(echo).toEqual({ code: 0, out: "$1500 \"x\"\n", err: "" })
-    expect(mstack(["--version"]).out).toBe("mstack 2.0.3\n")
+    expect(mstack(["--version"]).out).toBe("mstack 3.0.5\n")
     expect(mstack(["--help"]).out).toContain("record put")
     expect(mstack(["merge", "x"])).toMatchObject({ code: 3, out: "" })
     expect(mstack(["merge", "x"]).err).toContain("mstack merge")
@@ -127,7 +127,7 @@ describe("the bundle", () => {
     const text = readFileSync(calls, "utf8")
     const { failure } = JSON.parse(text) as { failure: Parameters<typeof fingerprintOf>[0] & { readonly fingerprint: string } }
     const files = JSON.parse(readFileSync(join(root, "dist", "files.json"), "utf8")) as ReadonlyArray<string>
-    expect(failure).toMatchObject({ program: "sample end", version: "2.0.3", class: "TypeError" })
+    expect(failure).toMatchObject({ program: "sample end", version: "3.0.5", class: "TypeError" })
     expect(failure.frames.length).toBeGreaterThan(0)
     for (const frame of failure.frames) expect(files).toContain(/^dist\/(.+\.mjs):\d+:\d+$/.exec(frame)![1])
     expect(failure.fingerprint).toBe(fingerprintOf(failure))

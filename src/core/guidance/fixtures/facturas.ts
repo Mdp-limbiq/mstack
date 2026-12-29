@@ -182,7 +182,7 @@ export interface Asked {
   /** Files of the records, by path. */
   readonly records?: Readonly<Record<string, string>>
   readonly stage?: Partial<Record<string, StageNow | "none">>
-  readonly owed?: ReadonlyArray<{ readonly address: string; readonly says: string; readonly since: Time; readonly waits_for?: "limit" }>
+  readonly owed?: ReadonlyArray<{ readonly address: string; readonly says: string; readonly since: Time; readonly waits_for?: "limit" | "cto" | "owner" | "reply" }>
   readonly controller?: ControllerFolder
   readonly mstackHome?: string
   readonly folder?: string
@@ -271,7 +271,7 @@ export const facturas = (asked: Asked = {}) => {
     layerStore,
     layerMachineStore,
     layerRecords({ files: { "project.yaml": printYaml(project), ...asked.records }, ...(asked.yaml === undefined ? {} : { mstackYaml: asked.yaml }) }),
-    ownerText("es"),
+    ownerText(project.owner_language),
     layerFiles,
     asked.git ?? emptyGit,
     Layer.succeed(Duties, {

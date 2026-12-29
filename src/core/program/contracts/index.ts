@@ -8,6 +8,7 @@ import { accountModel } from "./account/model.ts"
 import { accountPool } from "./account/pool.ts"
 import { accountProviders } from "./account/providers.ts"
 import { accountReport } from "./account/report.ts"
+import { accountSignIn } from "./account/sign-in.ts"
 import { accountStatus } from "./account/status.ts"
 import { accountUse } from "./account/use.ts"
 import { answer } from "./answer.ts"
@@ -63,7 +64,7 @@ const all = [
   send, pending, record, flag, runbook, guide, events, telemetry,
   supervise, notifier, hook, cleanup,
   init, setup, capabilities, rebuild, retire,
-  accountAdd, accountPool, accountLimit, accountList, accountProviders, accountCheck, accountReport, accountStatus, accountUse, accountModel,
+  accountAdd, accountSignIn, accountPool, accountLimit, accountList, accountProviders, accountCheck, accountReport, accountStatus, accountUse, accountModel,
   product,
   release
 ]

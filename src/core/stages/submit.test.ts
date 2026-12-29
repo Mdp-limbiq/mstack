@@ -1,14 +1,19 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Stream } from "effect"
 import { pass } from "../../../test/support/clock.ts"
+import { defaultMstackYaml } from "../../../test/support/world.ts"
+import { noChecks } from "../records/new-project/product-file.ts"
+import { printYaml } from "../schema/codec.ts"
 import { Address } from "../schema/address.ts"
 import { Uuid } from "../schema/ids.ts"
 import { Files } from "../services/platform.ts"
 import { Store } from "../services/store.ts"
+import { Checks, Tree } from "../services/tree.ts"
+import { pass as mergeQueue } from "../tree/pass.ts"
 import { Workspaces } from "../services/workspaces.ts"
 import open from "../../programs/open.ts"
 import {
-  abandons, as, Computer, cto, fails, handOver, kindsOf, layerTeam, named, news, openChange, refusal, runChecks, sessionOf,
+  abandons, as, Computer, cto, fails, handOver, kindsOf, layerTeam, named, news, openChange, passes, refusal, runChecks, sessionOf,
   someItems, stageOf, submitted, write, writerOf
 } from "./fixtures/team.ts"
 
@@ -100,6 +105,35 @@ describe("submit refuses", () => {
 })
 
 describe("submit waits", () => {
+  it.effect("uses the first quick and full checks and merges only after another session passes the review", () =>
+    Effect.gen(function*() {
+      yield* openChange("first")
+      const yaml = printYaml({
+        ...defaultMstackYaml, prepare: "touch ready", prepare_inputs: ["mstack.yaml"],
+        checks: { quick: "test -f ready", full: "test -f ready && echo full", timeout_minutes: 1 }
+      })
+      const commit = yield* write("first", { "mstack.yaml": yaml })
+      const store = yield* Store
+      const answer = yield* Effect.forkChild(handOver("first"))
+      const row = yield* store.waitFor(store.row("submission", { change: named("first") }))
+      const checks = yield* Checks
+      expect(row.quick_key).not.toBeNull()
+      expect(yield* checks.run({ commit, suite: "quick", asked_by: "supervisor" })).toMatchObject({ key: row.quick_key, row: { state: "passed" } })
+      expect(yield* Fiber.join(answer)).toMatchObject({ checks: "passed" })
+      expect(yield* checks.prepared(commit)).toBeDefined()
+      expect(yield* checks.run({ commit, suite: "full", asked_by: "supervisor" })).toMatchObject({ row: { state: "passed" } })
+      expect(yield* Stream.runCollect(mergeQueue)).toEqual([])
+      yield* passes("first")
+      expect(yield* Stream.runCollect(mergeQueue)).toMatchObject([{ change: "first", result: "merged" }])
+      const [full] = yield* store.rows("check_result", { suite: "full" })
+      expect(yield* store.rows("check_result")).toHaveLength(2)
+      // The same tree now uses the base's rules. The exceptional pass belongs only to the first change.
+      expect(yield* (yield* Tree).key(commit, "full")).not.toBe(full!.tree_key)
+    }).pipe(Effect.provide(team({
+      realRecords: true, realQueue: true,
+      world: { records: someItems, mstackYaml: { checks: { full: noChecks, timeout_minutes: 5 } } }
+    }))))
+
   it.effect("ten minutes, and then the result comes as a message", () =>
     Effect.gen(function*() {
       yield* openChange("late")

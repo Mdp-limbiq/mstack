@@ -40,6 +40,8 @@ export interface ChangeFacts {
   readonly level: Level
   readonly highRisk?: boolean
   readonly submittedDanger?: boolean
+  /** Danger paths in the last submission that still need an architecture. */
+  readonly architectureDue?: ReadonlyArray<string>
   /** The project has quick checks. Without them, the full ones open the review. */
   readonly hasQuick: boolean
   /** Oldest first, like every list here. */

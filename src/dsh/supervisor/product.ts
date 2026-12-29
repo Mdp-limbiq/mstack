@@ -14,6 +14,7 @@ import type { Checks, Tree } from "../../core/services/tree.ts"
 import type { Workspaces } from "../../core/services/workspaces.ts"
 import { importModule } from "../../modules.ts"
 import layerCallLog from "../../core/state/call-log.ts"
+import { layerPlatform } from "../../platform/layer.ts"
 import { layerCredentials } from "../accounts/store.ts"
 import { ownerText } from "../../owner-text/index.ts"
 import type { Ground, Parts } from "./host.ts"
@@ -68,7 +69,9 @@ export const layerProductWith = (given: Given) => {
     Layer.provideMerge(Layer.merge(piece<Admission>("Admission"), piece<Accounts>("Accounts").pipe(Layer.provideMerge(layerCredentials)))),
     Layer.provideMerge(piece<Records>("Records")),
     // The tools leave the time of each call there: 17-telemetry.md
-    Layer.provideMerge(Layer.mergeAll(piece<Store>("Store"), piece<MachineStore>("MachineStore"), layerCallLog))
+    Layer.provideMerge(Layer.mergeAll(piece<Store>("Store"), piece<MachineStore>("MachineStore"), layerCallLog)),
+    // A tool has no layer of its own, and some write an hour in the zone of the computer
+    Layer.provideMerge(layerPlatform)
   ) as Layer.Layer<Parts, ProgramError, Ground>
 }
 

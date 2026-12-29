@@ -8,12 +8,14 @@ import type { Finding } from "../schema/records/review.ts"
 import type { Change } from "../schema/records/change.ts"
 import type { SubmissionRow } from "../schema/tables/index.ts"
 import { printAddress } from "../schema/address.ts"
+import { Git } from "../services/platform.ts"
 import { Records } from "../services/records.ts"
 import { Stages } from "../services/stages.ts"
 import type { ChangeNow } from "../services/stages.ts"
 import { Store } from "../services/store.ts"
 import { Workspaces } from "../services/workspaces.ts"
 import { failedRun } from "../stages/say/checks.ts"
+import { checksFor } from "../tree/check-yaml.ts"
 import { fact, readKept, written } from "./known.ts"
 import type { Known } from "./known.ts"
 import { nowOf } from "./now.ts"
@@ -228,6 +230,8 @@ export const reviewerSlots = Effect.fnUntraced(function*(known: Known, name: Cha
     })
   }
   const patch = yield* factsOfReview(known.place.path, known.yaml, now)
+  const first = patch.judges.some((path) => path === "mstack.yaml") &&
+    (yield* checksFor({ project: known.place.path, git: yield* Git, records: yield* Records }, last.commit)).source === "first"
   const short = patch.level === "experiment" && !patch.danger
   const list = (names: ReadonlyArray<string>) => names.length === 0 ? undefined : fact(inline(names), "the patch of the last submission")
   const failed = now.scope === "repair" ? yield* lastFailure(now, known.place.path) : undefined
@@ -247,7 +251,9 @@ export const reviewerSlots = Effect.fnUntraced(function*(known: Known, name: Cha
     "failed.findings": failed === undefined ? undefined : findingsOf(failed),
     directed: yield* directedOf(now, known.place.path),
     "round.blocks": fact(blocksIn(now), "src/core/guidance/of-change.ts"),
-    "patch.judges": list(patch.judges),
+    "patch.judges": first
+      ? fact(`${inline(patch.judges)}. This change sets the project's first checks and was checked with its own mstack.yaml`, "the patch of the last submission")
+      : list(patch.judges),
     "patch.callers": short ? undefined : list(patch.callers),
     "patch.models": short ? undefined : list(patch.models),
     "patch.pictures": short ? undefined : list(patch.pictures),

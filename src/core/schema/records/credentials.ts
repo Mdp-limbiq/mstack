@@ -86,7 +86,7 @@ export const environmentsOf = ({ environment }: Credential): ReadonlyArray<typeo
 
 export const isOfProduction = (one: Credential) => environmentsOf(one).includes("production")
 
-/** The day when it has to be changed, or undefined for one that expires by itself. */
+/** No day is due when the owner gave none or the credential expires by itself. */
 export const dueOf = ({ rotation }: NeededCredential): Day | undefined => rotation?.due ?? undefined
 
 /** Only signs, or a text that begins by saying that there is none. `No-IP` is the name of a provider. */
@@ -97,11 +97,13 @@ const nothing = [
 ]
 const saysNothing = (text: string) => nothing.some((one) => one.test(text))
 
-/** R7: a day with how it is changed, or what makes it expire by itself. */
+/** R7: only an explicit null says the owner gave no day. */
 export const datesFault = ({ name, rotation }: NeededCredential): ReadonlyArray<string> => {
-  if (rotation?.expires !== undefined) return when(saysNothing(rotation.expires), `${name} says in \`expires\` that it does not expire`)
-  if (rotation?.due === undefined || rotation.due === null) return [`${name} has no date to be changed, and does not expire by itself`]
-  return when(rotation.how === undefined, `${name} has a date and does not say how it is changed`)
+  const { due, how, expires } = rotation ?? {}
+  // One that expires by itself answers with that alone, as before
+  if (expires !== undefined) return when(saysNothing(expires), `${name} says in \`expires\` that it does not expire`)
+  if (due === undefined) return [`${name} needs the owner's date and \`how\`, \`due: null\` if none, or \`expires\`. Never make up a date`]
+  return when(due !== null && how === undefined, `${name} has a date and does not say how it is changed`)
 }
 
 /** R8: the log that says who used it. */
@@ -171,7 +173,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const rulesOfCredentials: ReadonlyArray<Rule<RecordOf<Credentials>>> = [
   {
     id: "credential-dates",
-    satisfy: "Write `rotation: { due: <day>, how: <how it is changed> }`, or `{ expires: <what ends it> }` for one that ends by itself",
+    satisfy: "Write `rotation: { due: <the day that the owner gave>, how: <how it is changed> }`, `{ due: null }` when the owner gave none, or `{ expires: <what ends it> }` for one that ends by itself. Never make up a date",
     broken: ({ header }) => header.credentials.filter(isHeld).flatMap(datesFault)
   },
   {

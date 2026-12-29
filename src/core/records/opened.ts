@@ -12,12 +12,18 @@ export const poolsOf = ({ accounts }: Opened, project: string): ReadonlyArray<Po
     .filter(([, { projects }]) => projects === "all" || projects.some((one) => one === project))
     .map(([pool]) => PoolId.make(pool))
 
-/** The one of the pool, or the one that the owner chose by hand for this project and that provider. */
+/** The owner's choice for this pool comes first, then the one for its provider, then the pool itself. */
 export const accountOf = ({ accounts }: Opened, project: string, pool: string): Account | undefined => {
   const byId = (id: AccountId | undefined) => accounts.accounts.find((one) => one.id === id)
   const its = byId(accounts.pools[pool as PoolId]?.account)
-  return its === undefined ? undefined : byId(accounts.used?.[project as ProjectName]?.[its.provider]) ?? its
+  if (its === undefined) return undefined
+  const choice = byId(accounts.by_pool?.[project as ProjectName]?.[pool as PoolId])
+  return choice?.provider === its.provider ? choice : byId(accounts.used?.[project as ProjectName]?.[its.provider]) ?? its
 }
+
+/** The package limit holds unless the owner lifted it for this provider on this computer. */
+export const activeAccounts = ({ accounts }: Opened, provider: Provider) =>
+  Object.hasOwn(accounts.several ?? {}, provider.id) ? null : provider.active_accounts
 
 export const providerOf = ({ providers }: Opened, id: ProviderId): Result.Result<Provider, Unavailable> => {
   const found = providers.find((one) => one.id === id)
@@ -59,12 +65,13 @@ export const sameIdentity = ({ accounts }: Opened, account: Account): ReadonlyAr
 }
 
 export const tooMany = (opened: Opened, provider: Provider, projects: Iterable<string>): ReadonlyArray<Refused> => {
+  const limit = activeAccounts(opened, provider)
   const used = inUse(opened, provider.id, projects)
-  return provider.active_accounts === null || used.size <= provider.active_accounts ? [] : [
+  return limit === null || used.size <= limit ? [] : [
     new Refused({
       rule: "too-many-accounts",
-      says: `${provider.id} allows ${provider.active_accounts} at once, and the pools of this computer use ${[...used].join(", ")}`,
-      satisfy: "Only the owner says which one stays"
+      says: `${provider.id} allows ${limit} at once, and the pools of this computer use ${[...used].join(", ")}`,
+      satisfy: `Only the owner chooses which stays or lifts the limit with \`mstack account use ${provider.id} <account> --several\``
     })
   ]
 }

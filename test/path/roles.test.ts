@@ -22,7 +22,7 @@ const write = (file_path: string) => call("write", { file_path, content: "x\n" }
 const lastOf = (requests: ReadonlyArray<ModelRequest>) => requests.map(({ conversation }) => conversation.at(-1)?.text ?? "")
 const toolsOf = ([request]: ReadonlyArray<ModelRequest>) => request?.tools ?? []
 
-const ofMstack = ["account_status", "brief", "check", "pending_done", "pending_drop", "pending_give", "pending_list", "record_get", "record_list", "record_put", "send", "serve", "status", "submit"]
+const ofMstack = ["account_status", "brief", "check", "pending_done", "pending_drop", "pending_give", "pending_later", "pending_list", "record_get", "record_list", "record_put", "send", "serve", "status", "submit"]
 const files = ["apply_patch", "edit", "glob", "grep", "read", "read_image", "write"]
 /** What the guidance of the test says of now. */
 const now = "- You owe nothing now."

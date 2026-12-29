@@ -54,6 +54,16 @@ describe("since the last turn", () => {
       assert.deepStrictEqual(yield* since("line-cto/web"), ["- The account `main` ran out of quota.", "- `invoice-dates` merged."])
     }).pipe(Effect.provide(layer())))
 
+  it.effect("names the low account for a role and leaves its name out of the owner's brief", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* did("line-cto/web")
+      yield* did("controller")
+      yield* write((tx) => tx.event({ actor: "supervisor", kind: "account.low", subject: "main", data: { account: "main" as never, window: "week", left_percent: 2, resets_at: null } }))
+      assert.deepStrictEqual(yield* since("line-cto/web"), ["- The account `main` has little quota left."])
+      assert.deepStrictEqual(yield* since("controller"), ["- An account has little quota left."])
+    }).pipe(Effect.provide(layer())))
+
   it.effect("says to who asked the product role that it answered", () =>
     Effect.gen(function*() {
       yield* start

@@ -60,6 +60,7 @@ describe.concurrent.each(["claude", "codex"] as const)("a message wakes a chat o
         }
       })
       const write = (words: string) => Effect.promise(() => chat.write(words))
+      yield* computer.launchNotifier
       yield* Effect.promise(() => chat.open())
       yield* write("Sé el controlador.")
       yield* write("¿Están los hooks?")
@@ -67,7 +68,6 @@ describe.concurrent.each(["claude", "codex"] as const)("a message wakes a chat o
       // Without the id of a chat it is refused, and nothing changes: only a chat registers itself
       expect(here.exitCode).toBe(1)
       expect(chat.background()).toEqual(tool === "claude" ? ["mstack wait"] : [])
-      computer.launchNotifier()
 
       const first = yield* computer.asks("¿Mandamos un aviso el día antes?")
       yield* wasSaid(chat, first)
@@ -157,9 +157,9 @@ describe.concurrent("a chat of Claude", () => {
       const chat = yield* computer.chat({ tool: "claude", obeys: registers(computer.world.project) })
       const write = (words: string) => Effect.promise(() => chat.write(words))
       const isWoken = (times: number) => Effect.promise(() => chat.until(() => wakes(chat) === times).then(chat.rest))
+      yield* computer.launchNotifier
       yield* Effect.promise(() => chat.open())
       yield* write("Sé el controlador.")
-      computer.launchNotifier()
 
       yield* computer.finishes(id, "npm test: 12 passed")
       yield* isWoken(1)
@@ -184,6 +184,7 @@ describe.concurrent("a chat of Claude", () => {
         yield* computer.waits(chat.id())
         return chat
       })
+      yield* computer.launchNotifier
       const first = yield* open
       expect(first.background()).toEqual(["mstack wait"])
       const second = yield* open

@@ -37,8 +37,9 @@ export const noticeToTell = Effect.fnUntraced(function*({ kind, name, since, tex
   }
   return (tx: ProjectWrites) =>
     Effect.gen(function*() {
-      if ((yield* tx.row("outbox", { kind: "notice", subject: id })) !== undefined) return
+      if ((yield* tx.row("outbox", { kind: "notice", subject: id })) !== undefined) return false
       yield* tx.send({ kind: "notice", from: "supervisor", to: Address.make("controller"), subject: id, body: { notice: id, kind } })
+      return true
     })
 })
 

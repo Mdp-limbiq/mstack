@@ -102,7 +102,7 @@ providers:
   consent: [background-work, keep-paid-credits-off]
   renew_minutes: 50
   left: null
-  left_why: "not read through pi-ai"
+  left_why: "it is not read (the owner decided so): you are told when it runs out"
   spent: { codes: [], back_at: unknown, ask_again_minutes: 30 }
   runs_on: [local]
   credential: sign-in

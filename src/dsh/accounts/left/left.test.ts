@@ -1,9 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
+import { join } from "node:path"
 import { identityOf } from "../../../core/accounts/index.ts"
-import { layerMachine } from "../../../core/accounts/fixtures/computer.ts"
+import { Home, layerMachine } from "../../../core/accounts/fixtures/computer.ts"
 import type { Account, Provider } from "../../../core/schema/machine/index.ts"
 import { Credentials } from "../../../core/services/accounts.ts"
+import { Files } from "../../../core/services/platform.ts"
 import { balanceIs } from "../fixtures/balance.ts"
 import { makeCodex, signedInAs } from "../fixtures/codex.ts"
 import spanish from "../../../owner-text/es/accounts.ts"
@@ -76,10 +78,25 @@ describe("the plan, asked to the owner's Codex", () => {
       assert.include(yield* fails(signedInAs(mail)), "it gave no window")
     }).pipe(Effect.scoped, Effect.provide(computer)), 30_000)
 
+  it.live("the account has its own folder unless it names another in quota_from", () =>
+    Effect.gen(function*() {
+      const codex = yield* makeCodex(signedInAs(mail, { secondary: both.secondary }))
+      const folder = join((yield* Home).mstackHome, "credentials", "codex", "plan-1")
+      yield* (yield* Files).makeFolder(folder, 0o700)
+      yield* codex.says(signedInAs(mail, { primary: both.primary }), folder)
+      assert.strictEqual((yield* readCodex(its(), plan))[0]!.window, "5 h")
+      assert.strictEqual((yield* readCodex(its(codex.folder), plan))[0]!.window, "week")
+      yield* codex.says({ ...signedInAs(mail), "account/read": { result: { account: null } } }, folder)
+      const error = yield* Effect.flip(readCodex(its(), plan))
+      assert.include(error.message, "mstack account sign-in plan plan-1")
+      assert.strictEqual((yield* codex.askedIn(folder)).at(-1)?.method, "account/read")
+    }).pipe(Effect.scoped, Effect.provide(computer)))
+
   it.effect("with no folder nothing is started", () =>
     Effect.gen(function*() {
       const { message } = yield* Effect.flip(readCodex(its(), plan))
-      assert.include(message, "no `quota_from` for plan-1")
+      assert.include(message, "mstack account sign-in plan plan-1")
+      assert.isUndefined(yield* (yield* Files).info(join((yield* Home).mstackHome, "credentials", "codex", "plan-1")))
       isInSpanish(message)
     }).pipe(Effect.provide(computer)))
 
@@ -93,6 +110,7 @@ describe("the plan, asked to the owner's Codex", () => {
         return before
       }), (before) => Effect.sync(() => void (process.env["PATH"] = before)))
       const { message } = yield* Effect.flip(readCodex(its(codex.folder), plan))
+      assert.include(message, "put codex on PATH")
       isInSpanish(message)
       assert.include(spanish.limitNotRead({ account: "plan-1", request: "Fechas", why: message }).text, "no está en este computador")
     }).pipe(Effect.scoped, Effect.provide(computer)))

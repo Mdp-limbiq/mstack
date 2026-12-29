@@ -15,6 +15,7 @@ import { Credentials } from "../../core/services/accounts.ts"
 import type { Credential } from "../../core/services/accounts.ts"
 import { OwnerText } from "../../core/services/owner-text.ts"
 import { Files } from "../../core/services/platform.ts"
+import { signInCommand } from "./left/codex-app-server.ts"
 import { mailIn, signIn } from "./pi.ts"
 import { Terminal } from "./terminal.ts"
 
@@ -83,7 +84,8 @@ const withBrowser = Effect.fnUntraced(function*(provider: Provider, isAtTerminal
   const terminal = yield* Terminal
   const texts = yield* (yield* OwnerText).group("accounts")
   if (provider.app_cap !== undefined) yield* terminal.say(texts.cap)
-  const quotaFrom = isAtTerminal && provider.left !== null ? yield* terminal.ask(texts.quotaFrom(provider.left.needs)) : ""
+  const quotaFrom = isAtTerminal && provider.left !== null && provider.left.source !== "codex-app-server"
+    ? yield* terminal.ask(texts.quotaFrom(provider.left.source)) : ""
   yield* terminal.say(texts.signIn)
   const open = Effect.runForkWith(yield* Effect.context<never>())
   const credential = yield* signIn(provider, yield* deviceId, {
@@ -176,7 +178,7 @@ export const addAccount = Effect.fnUntraced(function*(caller: Caller, toAdd: ToA
   const consent = yield* askConsents(provider, isAtTerminal, command)
   const { credential, more } = isKey ? yield* withKey(opened, provider, monthly_usd!, isAtTerminal, command) : yield* withBrowser(provider, isAtTerminal)
 
-  return yield* changeAccounts((now) =>
+  const added = yield* changeAccounts((now) =>
     Effect.gen(function*() {
       const twin = "key" in more ? withThisKey(now, provider, more.key) : twinOf(now, { provider: id, ...more })
       const again = twin !== undefined && (isKey || (yield* isOver(twin)))
@@ -189,4 +191,9 @@ export const addAccount = Effect.fnUntraced(function*(caller: Caller, toAdd: ToA
       yield* credentials.keep(account, credential)
       return [accounts, { account: account.id, provider: id, pool: pool ?? null, projects: pool === undefined ? [] : projects === "all" ? ["all"] : projects }] as const
     }))
+  if (provider.left?.source === "codex-app-server") {
+    const texts = yield* (yield* OwnerText).group("accounts")
+    yield* (yield* Terminal).say(texts.quotaAfter(signInCommand(id, added.account)))
+  }
+  return added
 })

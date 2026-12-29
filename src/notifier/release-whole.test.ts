@@ -138,10 +138,9 @@ describe.each(["claude", "codex"] as const)("the owner, in a chat of %s", (tool)
       })
       const write = (words: string) => Effect.promise(() => chat.write(words))
       const fromHooks = () => chat.lines.filter(({ by, turn }) => by === "hook" && turn === chat.lines.at(-1)!.turn).map(({ text }) => text).join("\n")
+      yield* computer.launchNotifier
       yield* Effect.promise(() => chat.open())
       yield* write("Sé el controlador.")
-      // It is who writes in the queue of Codex. The wait of Claude looks by itself
-      if (tool === "codex") computer.launchNotifier()
 
       mkdirSync(join(mstackHome, "keys"), { recursive: true, mode: 0o700 })
       writeFileSync(join(mstackHome, "keys", "release-facturas"), token, { mode: 0o600 })

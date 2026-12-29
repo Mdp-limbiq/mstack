@@ -1,15 +1,21 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer } from "effect"
 import { pass, setClock } from "../../../test/support/clock.ts"
+import merges from "../../dsh/supervisor/fibers/merges.ts"
 import { change, opens, session, works } from "../accounts/fixtures/team.ts"
-import { base, facturas, reviewed, submitted, uuid } from "../guidance/fixtures/facturas.ts"
+import { decides } from "../architectures/fixtures/method.ts"
+import { architectureFile, base, facturas, reviewed, submitted, uuid } from "../guidance/fixtures/facturas.ts"
+import { statusLines } from "../owner/status.ts"
 import { Address } from "../schema/address.ts"
 import { Unavailable } from "../schema/errors.ts"
-import { BatchId, Commit, Positive, Slug, Time, TreeKey } from "../schema/ids.ts"
-import { Git } from "../services/platform.ts"
+import { BatchId, Commit, DatedId, Positive, Slug, Time, TreeKey } from "../schema/ids.ts"
+import { Jobs } from "../services/host.ts"
+import { Git, Platform } from "../services/platform.ts"
 import { Stages } from "../services/stages.ts"
 import { Store } from "../services/store.ts"
+import type { ProjectWrites } from "../services/store.ts"
 import { Tree } from "../services/tree.ts"
+import { news } from "../stages/fixtures/team.ts"
 import { layerStages } from "../stages/index.ts"
 import { directChange } from "../stages/work/directing.ts"
 import { enqueue, enqueueReady, queueNow } from "./approve.ts"
@@ -26,17 +32,19 @@ const team = layerStages.pipe(
   Layer.provideMerge(facturas({ git }))
 )
 
-const start = Effect.gen(function*() {
+const startWith = Effect.fnUntraced(function*(row: typeof dates) {
   yield* setClock()
-  yield* opens(dates)
+  yield* opens(row)
   yield* submitted("dates", 1, commit, "Dates", { full })
   yield* works(session("reviewer/dates", { id: uuid(201), state: "ended" }))
 })
+const start = startWith(dates)
 
-const checks = Effect.flatMap(Store, (store) => store.transaction((tx) => tx.insert("check_result", {
+const passChecks = (tx: ProjectWrites) => tx.insert("check_result", {
   tree_key: full, suite: "full", attempt: 1, asked_by: Slug.make("supervisor"), state: "passed",
   started_at: tx.at, ended_at: tx.at, exit_code: 0, log_path: "full.log", seconds: 0
-})))
+})
+const checks = Effect.flatMap(Store, (store) => store.transaction(passChecks))
 const review = reviewed("dates", 1, "passed")
 const direct = directChange({ change: dates.name, text: "Handle the 31st" }, cto, {
   caller: { _tag: "Role", role: "line-cto", address: cto, session: uuid(9) }, requestId: uuid(10)
@@ -66,6 +74,117 @@ it.effect.each(["review", "checks"])("queues once when %s comes last, even on re
     expect(yield* store.rows("approval")).toEqual([])
     expect(yield* (yield* Stages).of(dates.name)).toMatchObject({ stage: "writing", owes: dates.writer })
   }).pipe(Effect.provide(team)))
+
+const proposal = DatedId.make("2026-12-20-dates")
+const dangerTeam = (state = "proposed") => layerStages.pipe(
+  Layer.provideMerge(Layer.mock(Tree)({ base: Effect.succeed(base) })),
+  Layer.provideMerge(Layer.mock(Platform)({ system: "macos", home: "", mstackHome: "", timeZone: Effect.succeed("UTC") })),
+  Layer.provideMerge(facturas({
+    git: Layer.mock(Git)({
+      mergeBase: () => Effect.succeed(base),
+      changedFiles: () => Effect.succeed([{ status: "R", from: "money/dates.md", path: "docs/dates.md" }])
+    }),
+    yaml: { danger: ["money/", "access/"], danger_infrastructure: ["docs/*.md"] },
+    records: {
+      ...architectureFile(proposal, { state, items: ["WEB-001"] }),
+      ...architectureFile("2026-12-20-other", { state: "decided", items: ["WEB-002"] })
+    }
+  }))
+)
+
+/** An undeclared path, with the passing review and checks already in the store. */
+const passed = Effect.fnUntraced(function*(row = change("dates", "WEB-001")) {
+  yield* startWith(row)
+  yield* checks
+  yield* review
+})
+
+it.effect("an undeclared danger path wakes the CTO once and the decision lets the submission enter", () =>
+  Effect.gen(function*() {
+    yield* startWith(change("dates", "WEB-001"))
+    const store = yield* Store
+    const stages = yield* Stages
+    yield* review
+    expect(yield* stages.of(dates.name)).toMatchObject({ stage: "checking", facts: { architectureDue: ["money/", "docs/*.md"] } })
+    yield* store.transaction((tx) => stages.announce(tx, dates.name, passChecks(tx)))
+    expect((yield* statusLines("dates"))[0]).toMatchObject({ state: "approving", owes: cto, waits_for: "a decided architecture for WEB-001" })
+    expect(yield* news("dates")).toMatchObject([{
+      kind: "happened", to: cto, wakes: "yes",
+      body: { line: expect.stringContaining("money/, docs/*.md, where an error costs money, access or data, and no architecture of WEB-001 is decided. Ask for one with `architecture_ask`") }
+    }])
+    yield* enqueueReady
+    yield* enqueueReady
+    expect(yield* news("dates")).toEqual([])
+    expect(yield* store.rows("approval")).toEqual([])
+    expect(yield* queueNow).toEqual([])
+
+    // The supervisor sees the decision through the store, even if nothing else happens.
+    yield* works(session(cto))
+    const started = yield* Deferred.make<string>()
+    const jobs = Layer.mock(Jobs)({
+      start: (name) => Effect.as(Deferred.succeed(started, name), { id: name, name, started_at: dates.opened_at })
+    })
+    const watch = merges.run as Effect.Effect<unknown, unknown, Jobs | Stages | Store>
+    const supervisor = yield* Effect.forkChild(watch.pipe(Effect.provide(jobs)))
+    yield* pass("1 second")
+    expect(yield* Deferred.isDone(started)).toBe(false)
+    yield* decides(proposal, cto, "Keep the dates together", { requestId: uuid(30) })
+    expect(yield* Deferred.await(started)).toBe("merge")
+    yield* Fiber.interrupt(supervisor)
+    yield* enqueueReady
+    expect(yield* queueNow).toMatchObject([{ facts: { change: { name: "dates" }, architectureDue: [] } }])
+    expect(yield* store.rows("approval")).toMatchObject([{ by: "supervisor", commit }])
+    expect(yield* news("dates")).toMatchObject([{ wakes: "no", body: { what: "change.queued" } }])
+  }).pipe(Effect.provide(dangerTeam())))
+
+it.effect("an architecture already decided for the item lets the danger path enter", () =>
+  Effect.gen(function*() {
+    yield* passed()
+    yield* enqueueReady
+    expect(yield* queueNow).toHaveLength(1)
+    expect(yield* news("dates")).toMatchObject([{ wakes: "no", body: { what: "change.queued" } }])
+  }).pipe(Effect.provide(dangerTeam("decided"))))
+
+it.effect("an undo can touch a danger path without an architecture", () =>
+  Effect.gen(function*() {
+    yield* passed()
+    yield* (yield* Store).transaction((tx) => Effect.gen(function*() {
+      const id = yield* tx.intend({ kind: "open", subject: dates.name, data: { undoes: "old-dates", gives_up: null } })
+      yield* tx.settle(id)
+    }))
+    yield* enqueueReady
+    expect(yield* queueNow).toMatchObject([{ facts: { submittedDanger: true, architectureDue: [] } }])
+  }).pipe(Effect.provide(dangerTeam())))
+
+it.effect("a document has no item, so it enters a danger path with its review and its checks", () =>
+  Effect.gen(function*() {
+    yield* passed(change("dates", null, { kind: "document", writer: Address.make("documenter") }))
+    yield* enqueueReady
+    expect(yield* queueNow).toMatchObject([{ facts: { submittedDanger: true, architectureDue: [] } }])
+    expect(yield* news("dates")).toMatchObject([{ wakes: "no", body: { what: "change.queued" } }])
+  }).pipe(Effect.provide(dangerTeam())))
+
+it.effect("an old approval cannot queue a danger path or override a direction while it waits", () =>
+  Effect.gen(function*() {
+    const row = change("dates", "WEB-001")
+    yield* passed(row)
+    const store = yield* Store
+    yield* store.transaction((tx) => tx.insert("approval", { change: dates.name, commit, at: tx.at, by: "supervisor" }))
+    expect(yield* queueNow).toEqual([])
+    const advance = yield* beforeAdvance({
+      batch: BatchId.make("b-0001"), from: base, to: commit, key: full,
+      members: [{
+        change: row.name, item: row.item, line: row.line, writer: row.writer, submission: Positive.make(1),
+        reviewed: commit, link: commit, rounds: Positive.make(1), approved_by: "supervisor"
+      }]
+    })
+    expect(yield* Effect.flip(advance)).toMatchObject({ rule: "commit-moved", says: "dates needs an architecture" })
+    yield* direct
+    yield* decides(proposal)
+    yield* enqueueReady
+    expect(yield* queueNow).toEqual([])
+    expect(yield* store.rows("approval")).toEqual([])
+  }).pipe(Effect.provide(dangerTeam())))
 
 it.effect.each(["writer", "missing", "wrong reviewer"])("flags the %s session once until another session reviews that commit", (problem) =>
   Effect.gen(function*() {

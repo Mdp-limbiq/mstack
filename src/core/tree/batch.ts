@@ -13,6 +13,7 @@ import { Checks } from "../services/tree.ts"
 import { announceAll } from "./announce.ts"
 import type { Built } from "./chain.ts"
 import type { Where } from "./folder.ts"
+import { finishPrepared } from "./prepared.ts"
 import { encodePublishing } from "./receipt.ts"
 import type { Member, Publishing } from "./receipt.ts"
 import { endTurn } from "./turns.ts"
@@ -39,8 +40,8 @@ export const suiteOf = Effect.fnUntraced(function*({ git, project }: Where, yaml
 })
 
 /** The exact tree that would enter, once for all of the batch. If its key passed already, nothing runs. */
-export const checkLink = Effect.fnUntraced(function*(commit: Commit, suite: Suite) {
-  const checked = yield* (yield* Checks).run({ commit, suite, asked_by: "supervisor", merged: true }).pipe(
+export const checkLink = Effect.fnUntraced(function*(commit: Commit, suite: Suite, members: ReadonlyArray<Commit>) {
+  const checked = yield* (yield* Checks).run({ commit, suite, asked_by: "supervisor", merged: true, members }).pipe(
     // It is a result, and it is written as one: they failed twice
     Effect.catchIf((error) => error._tag === "Refused" && error.rule === "changed-files", (error) => Effect.succeed({ _tag: "Changed", says: error.message } as const))
   )
@@ -56,13 +57,15 @@ export const checkLink = Effect.fnUntraced(function*(commit: Commit, suite: Suit
 
 /** Gives a change that failed alone back to its writer. */
 export const giveBack = Effect.fnUntraced(function*(batch: BatchId, change: ChangeName) {
+  const ended = [batch]
   yield* announceAll(yield* servicesOf, [change], (tx) =>
     Effect.gen(function*() {
       yield* tx.update("batch_member", { batch, change }, { result: "failed" })
       yield* tx.update("batch", { id: batch }, { state: "failed" })
-      yield* endTurn(tx, [change])
+      yield* endTurn(tx, [change], ended)
       yield* tx.event({ actor: "merge", kind: "batch.failed", subject: batch, data: { batch, changes: [change] } })
     }))
+  yield* finishPrepared([], ended)
 })
 
 /** The batch is no more and its changes are still in the queue. */
@@ -75,6 +78,7 @@ export const putBack = Effect.fnUntraced(function*(batch: BatchId, intent?: Inte
       yield* tx.update("batch", { id: batch }, { state: "failed" })
       if (intent !== undefined) yield* tx.settle(intent)
     }))
+  yield* finishPrepared([], [batch])
 })
 
 /** Each change must still be the submission that entered the queue. */
@@ -91,7 +95,11 @@ const areApproved = Effect.fnUntraced(function*(tx: ProjectWrites, members: Read
         satisfy: "The latest submission needs its own review and checks"
       })
     }
-    if ((yield* stages.of(change, tx)).facts.reviewResolution?.state === "held") {
+    const { facts } = yield* stages.of(change, tx)
+    if (facts.architectureDue?.length) {
+      return yield* new Refused({ rule: "commit-moved", says: `${change} needs an architecture`, satisfy: "Decide it or take the files out of the change" })
+    }
+    if (facts.reviewResolution?.state === "held") {
       return yield* new Refused({ rule: "commit-moved", says: `${change} is held after review`, satisfy: "Its CTO resolves the hold before the base moves" })
     }
   }

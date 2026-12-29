@@ -154,6 +154,104 @@ describe("a patch of a real repository", () => {
 })
 
 describe("what the project says of its code", () => {
+  const warning = "They are left out here: they are of tools that this project no longer uses. Do not follow them, and do not open what they name."
+
+  it.effect("gives identical project instructions once and names both earlier tools once at the end", () =>
+    Effect.gen(function*() {
+      const same = [
+        "Use meters.",
+        "<!-- pstack:begin -->",
+        "## pstack",
+        "First read /vendor/skills/poteto-mode/SKILL.md.",
+        "<!-- pstack:end -->",
+        "",
+        "<!-- mstack:begin -->",
+        "Before any work here, and before pstack, read /vendor/skills/mstack-mode/SKILL.md.",
+        "<!-- mstack:end -->"
+      ].join("\n")
+      const world = yield* makeWorld({ files: { "CLAUDE.md": same, "AGENTS.md": same, "web/CLAUDE.md": "For web." } })
+      assert.deepStrictEqual(yield* projectInstructions(world.project, world.base), {
+        text: "Use meters.\n\nBefore you touch these folders, read what they say of theirs: `web/CLAUDE.md`.\n\n" +
+          "`CLAUDE.md` and `AGENTS.md` have blocks of the earlier mstack and of pstack (`<!-- mstack:begin -->`, `<!-- pstack:begin -->`). " + warning,
+        source: `CLAUDE.md, AGENTS.md of ${world.base.slice(0, 12)}`
+      })
+    }).pipe(Effect.scoped, Effect.provide(layerSystem)))
+
+  it.effect("keeps the text on both sides of a block in an included file", () =>
+    Effect.gen(function*() {
+      const world = yield* makeWorld({
+        files: {
+          "AGENTS.md": "@docs/style.md",
+          "docs/style.md": "Use meters.\n<!--pstack : begin-->Old orders.<!--  pstack:end  -->\nRun the tests."
+        }
+      })
+      assert.strictEqual((yield* projectInstructions(world.project, world.base))!.text,
+        "@docs/style.md\n\nUse meters.\n\nRun the tests.\n\n" +
+        "`docs/style.md` has blocks of pstack (`<!-- pstack:begin -->`). " + warning)
+    }).pipe(Effect.scoped, Effect.provide(layerSystem)))
+
+  it.effect("leaves out an unfinished block only to the end of its own file", () =>
+    Effect.gen(function*() {
+      const world = yield* makeWorld({
+        files: {
+          "CLAUDE.md": "Use meters.\n<!-- mstack:begin -->\nOld orders.\n<!-- pstack:end -->\nStill old.",
+          "AGENTS.md": "Run the tests."
+        }
+      })
+      assert.strictEqual((yield* projectInstructions(world.project, world.base))!.text,
+        "Use meters.\n\nRun the tests.\n\n" +
+        "`CLAUDE.md` has blocks of the earlier mstack (`<!-- mstack:begin -->`). " + warning)
+    }).pipe(Effect.scoped, Effect.provide(layerSystem)))
+
+  it.effect("counts a file of only blocks as read without following their includes", () =>
+    Effect.gen(function*() {
+      const world = yield* makeWorld({
+        files: {
+          "CLAUDE.md": "<!-- mstack:begin -->\n@docs/old.md\n<!-- mstack:end -->\n",
+          "docs/old.md": "Old orders."
+        }
+      })
+      assert.deepStrictEqual(yield* projectInstructions(world.project, world.base), {
+        text: "`CLAUDE.md` has blocks of the earlier mstack (`<!-- mstack:begin -->`). " + warning,
+        source: `CLAUDE.md of ${world.base.slice(0, 12)}`
+      })
+    }).pipe(Effect.scoped, Effect.provide(layerSystem)))
+
+  it.effect("compares included files after leaving out blocks and follows each file's relative includes", () =>
+    Effect.gen(function*() {
+      const world = yield* makeWorld({
+        files: {
+          "CLAUDE.md": "@one/style.md\n@two/style.md",
+          "one/style.md": "@rules.md",
+          "two/style.md": "@rules.md\n<!-- pstack:begin -->\n@old.md\n<!-- pstack:end -->",
+          "one/rules.md": "Use meters.",
+          "two/rules.md": "Run the tests.",
+          "two/old.md": "Old orders."
+        }
+      })
+      const said = (yield* projectInstructions(world.project, world.base))!
+      assert.strictEqual(said.source, `CLAUDE.md, one/style.md, one/rules.md, two/style.md, two/rules.md of ${world.base.slice(0, 12)}`)
+      assert.strictEqual(said.text, "@one/style.md\n@two/style.md\n\n@rules.md\n\nUse meters.\n\nRun the tests.\n\n" +
+        "`two/style.md` has blocks of pstack (`<!-- pstack:begin -->`). " + warning)
+    }).pipe(Effect.scoped, Effect.provide(layerSystem)))
+
+  it.effect("keeps the exact text and source when there are no earlier tools' blocks", () =>
+    Effect.gen(function*() {
+      const world = yield* makeWorld({
+        files: {
+          "CLAUDE.md": "Use meters.\n@docs/style.md\n",
+          "docs/style.md": "<!-- other:begin -->Short names.<!-- other:end -->",
+          "AGENTS.md": "Run the tests.\n",
+          "web/AGENTS.md": "For web."
+        }
+      })
+      assert.deepStrictEqual(yield* projectInstructions(world.project, world.base), {
+        text: "Use meters.\n@docs/style.md\n\n<!-- other:begin -->Short names.<!-- other:end -->\n\nRun the tests.\n\n" +
+          "Before you touch these folders, read what they say of theirs: `web/AGENTS.md`.",
+        source: `CLAUDE.md, docs/style.md, AGENTS.md of ${world.base.slice(0, 12)}`
+      })
+    }).pipe(Effect.scoped, Effect.provide(layerSystem)))
+
   it.effect("is of the base, with the files that it includes, once each", () =>
     Effect.gen(function*() {
       const world = yield* makeWorld({

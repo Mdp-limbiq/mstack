@@ -16,6 +16,7 @@ export interface Old<R> {
   readonly what: string
   readonly path: string
   readonly take: Effect.Effect<boolean, ProgramError, R>
+  readonly why_left?: string
 }
 
 export type Needs = Files | Git | Place | Records | Store | Workspaces
@@ -28,10 +29,12 @@ const hour = 3_600_000
 export interface Ages {
   /** Whether that hour, in milliseconds, is before what the project keeps. */
   readonly isOld: (at: number) => boolean
+  readonly isPreparedOld: (at: number) => boolean
   readonly isLeft: (at: number) => boolean
 }
-export const agesAt = (now: number, retentionDays: number, orphanHours = defaults.kept.orphan_hours): Ages => ({
+export const agesAt = (now: number, retentionDays: number, orphanHours = defaults.kept.orphan_hours, preparedDays = defaults.kept.prepared_days): Ages => ({
   isOld: (at) => now - at > retentionDays * day,
+  isPreparedOld: (at) => now - at > preparedDays * day,
   isLeft: (at) => now - at > orphanHours * hour
 })
 

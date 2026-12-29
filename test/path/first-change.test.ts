@@ -41,6 +41,10 @@ const looksOf = (gates: Gates, its: Computer): Record<Step, Effect.Effect<void, 
 
   return {
     ready: Effect.gen(function*() {
+      // The supervisor opens the infrastructure CTO at once, for its first state: nothing moves when that turn ended
+      const store = yield* Store
+      yield* store.waitFor(Effect.map(store.rows("session", { address: Address.make("infrastructure-cto") }), (all) =>
+        all.some(({ turn }) => turn > 0) && all.every(({ state }) => state !== "busy" && state !== "starting") ? true : undefined))
       expect(yield* status).toBe("Nothing moves and nothing waits.")
       expect(yield* git("for-each-ref", "refs/mstack")).toBe("")
     }),

@@ -2,7 +2,7 @@ import { Clock, Effect, Option, Result } from "effect"
 import { restoreArchitectures } from "../architectures/messages.ts"
 import { shorten } from "../owner/titles.ts"
 import { restoreFacts, Sweep } from "../pending/facts.ts"
-import { announcement, idOfPending, openPendings, subjectOf, textOf } from "../pending/now.ts"
+import { announcement, dueAt, idOfPending, openPendings, subjectOf, textOf } from "../pending/now.ts"
 import { readerOf, reasonFor, reminder } from "../pending/reason.ts"
 import { canonical, sha256 } from "../schema/hash.ts"
 import type { Time } from "../schema/ids.ts"
@@ -67,19 +67,21 @@ export default duty({
     }
     const now = yield* Clock.currentTimeMillis
     const { open, closedWork } = yield* openPendings(sweep !== undefined, facts !== undefined && Result.isFailure(facts))
-    const due = open.filter(({ value: { header: { by } } }) => by === null || Date.parse(by) <= now)
+    const due = open.filter(({ value }) => dueAt(value.header, now))
     const replies = yield* Effect.cached(progress([...open, ...closedWork]))
     return yield* Effect.forEach(due, Effect.fnUntraced(function*(one) {
       const { id, value } = one
       const reason = yield* reasonFor(one)
       const { holder, by, given_at, rev } = value.header
+      const answers = reason?.deciding === undefined ? undefined : (yield* replies)(reason.deciding, rev, given_at)
+      const since = answers?.since ?? given_at
       const read = `(${shorten(textOf(value))}). Read it with \`record_get\``
       return {
         address: holder,
         subject: subjectOf(id),
-        since: by !== null && Date.parse(by) > Date.parse(given_at) ? by : given_at,
+        ...answers,
+        since: by !== null && Date.parse(by) > Date.parse(since) ? by : since,
         facts: { rev },
-        ...(reason?.deciding === undefined ? {} : (yield* replies)(reason.deciding, rev, given_at)),
         also: reason === undefined ? `${read} and say what you did with \`pending_done ${id}\`` : `${reminder(reason.text)} Read it with \`record_get\``
       }
     }))

@@ -63,7 +63,7 @@ export const conflictWithBase = ({ base, files }: { readonly base: string; reado
  * The result as a message, for a role that no longer waits. It comes only one way: when the stage of the change already
  * told it, nothing is sent.
  */
-const send = Effect.fnUntraced(function*(to: Address, { commit, suite }: CheckOrder, since: number, answer: Answer) {
+const send = Effect.fnUntraced(function*(to: Address, { commit, suite, own }: CheckOrder, since: number, answer: Answer) {
   const store = yield* Store
   const parts = parseAddress(to)
   const change = "change" in parts ? parts.change : undefined
@@ -73,25 +73,24 @@ const send = Effect.fnUntraced(function*(to: Address, { commit, suite }: CheckOr
   yield* store.transaction((tx) =>
     Effect.gen(function*() {
       const kinds = passed ? ["checks.passed" as const] : ["checks.failed" as const, "merge.conflict" as const]
-      const said = yield* tx.rows("event", { kind: { in: kinds }, subject: common.subject })
+      const said = own ? [] : yield* tx.rows("event", { kind: { in: kinds }, subject: common.subject })
       for (const { data, seq } of said) {
         if (seq <= since) continue
         const { message } = data as { readonly message?: Uuid }
         if (message !== undefined && (yield* tx.row("outbox", { message, address: to })) !== undefined) return
       }
       if (passed) {
-        yield* tx.send({
-          kind: "checks.passed",
-          ...common,
-          body: { commit, suite, line: `The ${suite} checks of ${commit.slice(0, 8)} passed in ${Math.round(answer.row.seconds ?? 0)} s` }
-        })
+        const line = own
+          ? `The ${suite} trial passed. It does not count for merge. The whole log: ${answer.row.log_path}`
+          : `The ${suite} checks of ${commit.slice(0, 8)} passed in ${Math.round(answer.row.seconds ?? 0)} s`
+        yield* tx.send({ kind: "checks.passed", ...common, body: { commit, suite, line } })
         return
       }
       const ended = answer._tag === "Ended" ? answer : undefined
       yield* tx.send({
         kind: "checks.failed",
         ...common,
-        body: { commit, suite, tail: ended?.tail ?? error?.message ?? "", log: ended?.row.log_path ?? "it did not run" }
+        body: { commit, suite, tail: (own ? "Trial only. " : "") + (ended?.tail ?? error?.message ?? ""), log: ended?.row.log_path ?? "it did not run" }
       })
     })
   )

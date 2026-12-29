@@ -49,5 +49,13 @@ it.live("each piece of the build has under it what it asks for", () =>
       }) as Effect.Effect<ToolAnswer>
       expect({ code, text }).toMatchObject({ code: 0 })
       expect(yield* (yield* Store).rows("call")).toMatchObject([{ program: "account list", exit_code: 0 }])
+      // `status` writes its hours in the zone of the computer: with a name, with none, and for a name that nothing has
+      const status = (given: object) => runTool(loadedStatus, {
+        word: "only", given, caller: { _tag: "Role", role: "general-cto", address: Address.make("general-cto"), session: Uuid.make(randomUUID()) }
+      }) as Effect.Effect<ToolAnswer>
+      const loadedStatus = yield* loadProgram("status")
+      expect((yield* status({})).code).toBe(0)
+      expect(yield* status({ name: "general-cto" })).toMatchObject({ code: 0 })
+      expect((yield* status({ name: "no-such-change" })).text).toContain("Nothing here has the name")
     }).pipe(Effect.provide(layerProduct.pipe(Layer.provideMerge(ground))))
   }).pipe(Effect.provide(layerSystem)), 60_000)

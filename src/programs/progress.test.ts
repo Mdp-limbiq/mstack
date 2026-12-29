@@ -3,9 +3,10 @@ import { Effect } from "effect"
 import { setClock } from "../../test/support/clock.ts"
 import { ItemId, Time } from "../core/schema/ids.ts"
 import { Store } from "../core/services/store.ts"
-import { actOnce, changeRow, chat, decisionFile, desk, itemFile, noticeFile, requestFile, teamIsThere } from "./owner-side/fixtures/desk.ts"
+import { actOnce, changeRow, chat, decisionFile, desk, generalCto, itemFile, noticeFile, requestFile, teamIsThere } from "./owner-side/fixtures/desk.ts"
 import { duty, session, spent } from "./owner-side/fixtures/waits.ts"
 import progress from "./progress.ts"
+import request from "./request.ts"
 
 const line = Effect.map(actOnce(progress, "only", {}, { caller: chat }), (one) => one["line"] as string)
 const at = (time: string) => Time.make(time)
@@ -39,6 +40,24 @@ describe("the line of progress", () => {
       "requests/2026-12-22-tarjeta.md": requestFile({ state: "confirmed" }, "x", "Cobrar con tarjeta"),
       "requests/2026-12-23-correo.md": requestFile({}, "x", "Avisar por correo"),
       "decisions/2026-12-20-precio.md": decisionFile()
+    }))))
+
+  it.effect("counts a finished request by title until it is returned or accepted", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      yield* teamIsThere()
+      const id = "2026-12-20-fechas"
+      const waiting = "En marcha: 0 · Terminado hoy: 0 · Espera por ti: 1 (probar «Facturas con fecha»)"
+      expect(yield* line).toBe(waiting)
+      yield* actOnce(request, "return", { id, tried: "Falta la fecha" })
+      expect(yield* line).toBe("En marcha: 1 (Facturas con fecha) · Terminado hoy: 0 · Espera por ti: 0")
+      yield* actOnce(request, "done", { id }, { caller: generalCto })
+      expect(yield* line).toBe(waiting)
+      yield* actOnce(request, "accept", { id })
+      expect(yield* line).toBe("En marcha: 0 · Terminado hoy: 0 · Espera por ti: 0")
+    }).pipe(Effect.provide(desk({
+      "requests/2026-12-20-fechas.md": requestFile({ state: "done", items: ["WEB-1"] }),
+      "backlog/WEB-1.md": itemFile("WEB-1", { request: "2026-12-20-fechas", state: "done" })
     }))))
 
   it.effect("says that the team never started, that it does not answer, and what stopped", () =>

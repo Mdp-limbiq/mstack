@@ -4,7 +4,7 @@ import type { ExitCode } from "../schema/errors.ts"
 import { canonical, sha256 } from "../schema/hash.ts"
 import { CallLog } from "../services/call-log.ts"
 import type { KeptCall } from "../services/call-log.ts"
-import { nameOf } from "./caller.ts"
+import { isTheOwner, nameOf } from "./caller.ts"
 import type { Caller } from "./caller.ts"
 import { commandOf, everyProgram, outputsOf, writesWith } from "./contract.ts"
 import type { AnyProgram, Call, Form, Handler } from "./contract.ts"
@@ -36,6 +36,9 @@ export interface Order {
 }
 
 export const mayRun = (command: string, its: Form, caller: Caller): Effect.Effect<void, Refused> => {
+  if (its.who.length === 1 && its.who[0] === "owner" && its.refusals.includes("not-the-owner") && !isTheOwner(caller, undefined)) {
+    return Effect.fail(new Refused({ rule: "not-the-owner", says: "Only the owner does this", satisfy: "Run it in a terminal" }))
+  }
   const name = nameOf(caller)
   return its.who.includes(name) ? Effect.void : Effect.fail(
     new Refused({

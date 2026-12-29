@@ -13,6 +13,7 @@ import { fact } from "./known.ts"
 import type { Known } from "./known.ts"
 import { nowOf } from "./now.ts"
 import { whereItStands } from "./of-architecture.ts"
+import { ownerSlots } from "./owner-slots.ts"
 import { sinceOf } from "./since.ts"
 import type { Slots } from "./template.ts"
 import { code, cut, entriesFor, inline, listed } from "./words.ts"
@@ -40,10 +41,12 @@ const credentials = Effect.gen(function*() {
   const found = yield* (yield* Records).find("credentials")
   if (found === undefined) return fact("there is no inventory yet", "infrastructure/credentials.yaml")
   const { coming: [next], count, passed } = credentialDates(found.value.header, yield* today)
+  const noDate = found.value.header.credentials.filter(({ rotation }) => rotation?.due === null).map(({ name }) => code(name))
   return fact((most) => [
     `${count} in the inventory`,
     next === undefined ? "no date is to come" : `the next date is ${next.due}, of ${code(next.name)}`,
-    ...(passed.length === 0 ? [] : [`passed and not changed: ${inline(passed.map(({ due, name }) => `${code(name)} (${due})`), entriesFor(most))}`])
+    ...(passed.length === 0 ? [] : [`passed and not changed: ${inline(passed.map(({ due, name }) => `${code(name)} (${due})`), entriesFor(most))}`]),
+    ...(noDate.length === 0 ? [] : [`no date from the owner for ${inline(noDate, entriesFor(most))}`])
   ].join("; "), found.path)
 })
 
@@ -63,6 +66,7 @@ export const infrastructureSlots = Effect.fnUntraced(function*(known: Known) {
     "project.environments": known.slots["project.environments"],
     "level.means": known.slots["level.means"],
     "project.instructions": yield* known.instructions,
+    ...yield* ownerSlots(known),
     ...(yield* whereItStands(known)),
     ...(yield* stageNow(known)),
     "infrastructure.state": state === undefined

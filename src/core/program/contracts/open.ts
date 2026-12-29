@@ -18,14 +18,14 @@ export const open = contract({
         touches: option.list("The files or folders that it will change", { value: "<paths>" }),
         after: option.list("The changes that have to merge first", { value: "<changes>" }),
         self: option.flag("You write it yourself, in your own folder"),
-        no_architecture: option.flag("It touches what the project calls danger and needs no architecture. The reason goes in `why_no_architecture`"),
+        no_architecture: option.flag("Records `why_no_architecture` on the change. A danger path still needs a decided architecture"),
         replaces: option.text(ChangeName, "Another approach to the same item: abandons this change", { value: "<change>" }),
         undo: option.text(ChangeName, "Undoes this merged change", { value: "<change>" }),
         amend: option.flag("Corrects the goal, what is left out or the proof of this open change"),
         goal: input.optionalKey(Text, "What will be different when it is done"),
         left_out: input.optionalKey(Text, "What this change does not do, if somebody could expect it"),
         proof: input.optionalKey(Text, "What will show that it is done, and the case that fails today, if you know it"),
-        why_no_architecture: input.optionalKey(Text, "With --no-architecture: the reason. The reviewer reads it")
+        why_no_architecture: input.optionalKey(Text, "With `--no-architecture`, say why the change needs no architecture")
       },
       output: Schema.Struct({
         change: ChangeName,

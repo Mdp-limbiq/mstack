@@ -3,14 +3,19 @@ import { Deferred, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { readdirSync, utimesSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { defaultMstackYaml } from "../../../test/support/world.ts"
+import { noChecks } from "../records/new-project/product-file.ts"
 import { Place } from "../program/place.ts"
 import { Address } from "../schema/address.ts"
 import { printYaml } from "../schema/codec.ts"
 import { Commit, Text, Uuid } from "../schema/ids.ts"
 import type { CheckResultRow } from "../schema/tables/index.ts"
-import { Files, Processes } from "../services/platform.ts"
+import { Files, Git, Processes } from "../services/platform.ts"
+import { Records } from "../services/records.ts"
 import { Store } from "../services/store.ts"
 import { Checks, Tree } from "../services/tree.ts"
+import { checksFor } from "./check-yaml.ts"
+import { layerTree } from "./tree.ts"
 import { layerChecks } from "./checks.ts"
 import { raiseFlag } from "./flag.ts"
 import { layerSandbox, Places } from "./fixtures/host.ts"
@@ -148,6 +153,72 @@ describe("a run", () => {
       { purpose: "check", class: 3, quick: true },
       { purpose: "check", class: 3, quick: true, ...of }
     ])
+  }))
+})
+
+describe("the first checks", () => {
+  const marker = { noQuick: true, mstackYaml: { checks: { full: noChecks, timeout_minutes: 5 } } }
+  const candidate = (full: string) => printYaml({ ...defaultMstackYaml, checks: { full, timeout_minutes: 1 } })
+
+  it.effect("requires the exact marker and every batch member, and separates trial, first and base keys", () => {
+    const commit = Commit.make("1".repeat(40))
+    const mixed = Commit.make("2".repeat(40))
+    const checks = { quick: "true", full: "true", timeout_minutes: 1 }
+    let full = noChecks
+    const services = Layer.mergeAll(
+      Layer.mock(Place)({
+        project: Effect.succeed({ name: "test", path: "project", host: null, controller: undefined }),
+        folder: "project", mstackHome: "home", env: {}
+      }),
+      Layer.mock(Files)({ readIfThere: () => Effect.undefined }),
+      Layer.mock(Git)({
+        changedFiles: (_, __, to) => Effect.succeed([{ path: "mstack.yaml", status: "M" }, ...(to === mixed ? [{ path: "extra", status: "A" }] : [])]),
+        treeWithout: (_, tree, ignore) => Effect.succeed(ignore.includes("mstack.yaml") ? "ignored" : tree)
+      }),
+      Layer.mock(Records)({
+        find: () => Effect.undefined,
+        mstackYaml: (at) => Effect.succeed({
+          format: "2.0", base: "main", product: [], merge: { push: "none" }, ignore_paths: ["mstack.yaml"],
+          checks: at === undefined ? { ...checks, full, timeout_minutes: 5 } : checks
+        })
+      })
+    )
+    return Effect.gen(function*() {
+      const where = { project: "project", git: yield* Git, records: yield* Records }
+      const tree = yield* Tree
+      const first = yield* checksFor(where, commit, { members: [commit] })
+      expect(first).toMatchObject({ source: "first", yaml: { checks } })
+      expect((yield* checksFor(where, commit, { members: [commit, mixed] })).source).toBe("base")
+      const key = yield* tree.key(commit, "quick")
+      expect(yield* tree.key(commit, "quick", first)).toBe(key)
+      expect(yield* tree.key(Commit.make("3".repeat(40)), "quick")).not.toBe(key)
+      const trial = yield* tree.key(commit, "quick", yield* checksFor(where, commit, { own: true }))
+      full = noChecks + " "
+      expect((yield* checksFor(where, commit)).source).toBe("base")
+      expect(new Set([key, trial, yield* tree.key(commit, "quick")]).size).toBe(3)
+    }).pipe(Effect.provide(layerTree.pipe(Layer.provideMerge(services))))
+  })
+
+  shopTest("uses the marker for a mixed change, a missing or malformed file, or an unchanged marker", marker, Effect.gen(function*() {
+    const shop = yield* Shop
+    const other = yield* shop.change("other", { "mstack.yaml": candidate("true"), "docs/use.md": "ignored by normal keys" })
+    const missing = yield* shop.change("missing", { "mstack.yaml": null })
+    const malformed = yield* shop.change("malformed", { "mstack.yaml": "[" })
+    const unchanged = yield* shop.change("unchanged", { "mstack.yaml": candidate(noChecks) })
+    const where = { project: shop.project, git: yield* Git, records: yield* Records }
+    expect((yield* checksFor(where, Commit.make(missing))).source).toBe("base")
+    for (const commit of [other, malformed, unchanged]) {
+      const full = yield* ended(commit, { suite: "full" })
+      expect(full.row).toMatchObject({ state: "failed", exit_code: 1 })
+      expect(full.tail).toContain("write it in checks.full")
+    }
+  }))
+
+  shopTest("a real base command still judges a change to mstack.yaml", {
+    mstackYaml: { checks: { full: "echo base; exit 9", timeout_minutes: 5 } }
+  }, Effect.gen(function*() {
+    const commit = yield* (yield* Shop).change("replace", { "mstack.yaml": candidate("true") })
+    expect((yield* ended(commit, { suite: "full" })).row).toMatchObject({ state: "failed", exit_code: 9 })
   }))
 })
 

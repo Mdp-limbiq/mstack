@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { makeWorld } from "../../../test/support/world.ts"
 import { layer as layerGit } from "../../platform/git.ts"
 import { layerSystem } from "../../platform/layer.ts"
+import { printYaml } from "../schema/codec.ts"
 import { Commit } from "../schema/ids.ts"
 import type { Need } from "../services/capabilities.ts"
 import { Guidance } from "../services/guidance.ts"
@@ -152,6 +153,25 @@ describe("what the owner adds to how they are written to", () => {
       yield* now
       assert.include((yield* valuesOf("controller"))["owner.style"]!, "Si no sabes algo, dilo en una línea.\nTrátame de usted siempre.")
     }).pipe(Effect.provide(chat(() => folder))))
+
+  it.effect("a team brief gets the same local addition as the controller", () =>
+    Effect.gen(function*() {
+      const style = (yield* valuesOf("controller"))["owner.style"]!
+      assert.include((yield* briefOf("line-cto/web")).system, style)
+    }).pipe(Effect.provide(chat(() => folder))))
+
+  it.effect("a supervisor without a controller folder uses only this local project's registration", () =>
+    Effect.gen(function*() {
+      const path = "/…/facturas"
+      writeFileSync(join(folder, "projects.yaml"), printYaml({ format: "2.0", projects: [
+        { name: "other", path: "/…/other", host: null, controller: long },
+        { name: "remote", path, host: "box", controller: long },
+        { name: "facturas", path, host: null, controller: folder }
+      ] }))
+      const { system } = yield* briefOf("general-cto").pipe(Effect.provide(facturas({ mstackHome: folder, folder: path })))
+      assert.include(system, "Si no sabes algo, dilo en una línea.\nTrátame de usted siempre.")
+      assert.notInclude(system, "usted0")
+    }))
 
   it.effect("has at most 150 words", () =>
     Effect.gen(function*() {

@@ -17,6 +17,8 @@ duties:
   lost_seconds: 60 # Wait this long before returning a delivery that began no turn.
   silent_minutes: 60 # Cut a silent turn with no tool running so its work can be tried again.
   long_turn_minutes: 240 # Flag a turn that has run this long.
+accounts:
+  low_percent: 3 # Tell the owner when less than this percent is left. Zero turns the notice off.
 admission:
   cores_per_run: 6 # Divide the core count by this to limit concurrent checks.
   start_seconds: 180 # Separate starts while other checks run.
@@ -41,6 +43,7 @@ kept:
   copies: 7 # Keep this many daily database copies.
   call_days: 30 # Keep calls and their results for at least this many days.
   retention_days: 90 # Initial cleanup age in days. A project override takes precedence over project.yaml.
+  prepared_days: 3 # Keep unused prepared copies for this many days.
   orphan_hours: 24 # Keep unfinished temporary files and workspaces at least this long.
   event_page: 500 # Read events in batches of this many. All events stay in the store.
   evidence_characters: 6000 # Send a reference instead of request evidence at this length.

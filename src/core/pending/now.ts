@@ -7,6 +7,7 @@ import { printBody } from "../schema/body.ts"
 import { dutyId, dutyMessageId, dutyRevision } from "../schema/duties.ts"
 import { uuidV5 } from "../schema/hash.ts"
 import { ChangeName, DatedId, Slug, Uuid } from "../schema/ids.ts"
+import type { Time } from "../schema/ids.ts"
 import type { Pending } from "../schema/records/pending.ts"
 import { endedStages } from "../schema/stages.ts"
 import { Records } from "../services/records.ts"
@@ -64,6 +65,15 @@ const statusOf = Effect.fnUntraced(function*(header: Pending) {
 })
 
 export const stateOf = (header: Pending) => Effect.map(statusOf(header), (state) => state === "gone" ? "ended" as const : state)
+
+/** Open work can still be waiting for its hour. */
+export const dueAt = ({ by }: Pending, at: number) => by === null || Date.parse(by) <= at
+
+/** A reminder or wait from before the new hour belongs to the old revision. */
+export const stillOwed = Effect.fnUntraced(function*(subject: string, since: Time) {
+  const found = yield* (yield* Records).find("pending", idOfPending(subject))
+  return found !== undefined && dueAt(found.value.header, Date.parse(since)) && (yield* stateOf(found.value.header)) === "open"
+})
 
 const endings = Uuid.make("cf11b219-4bc7-58fb-85e8-107ac362319a")
 

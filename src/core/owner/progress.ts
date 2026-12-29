@@ -9,12 +9,14 @@ import { Place } from "../program/place.ts"
 import { openSheet, openSheetOf } from "../product/route.ts"
 import { releasesOfToday } from "../releases/find.ts"
 import { OwnerText } from "../services/owner-text.ts"
+import type { OwnerTexts } from "../services/owner-text.ts"
 import { Platform } from "../services/platform.ts"
 import { Records } from "../services/records.ts"
 import { Store } from "../services/store.ts"
+import { requestWait } from "./asked.ts"
 import { nowTime } from "./check-text.ts"
 import { localDay, localHour } from "./local-time.ts"
-import { itemOf, noticeHash, toConfirm } from "./marks.ts"
+import { itemOf, noticeHash } from "./marks.ts"
 import { milestoneTitle, requestTitle, shorten } from "./titles.ts"
 import { readItemsHeld, waitingDuties } from "./waits.ts"
 
@@ -54,11 +56,16 @@ const waitingForSheet = Effect.gen(function*() {
   return (yield* records.list("request")).filter(({ id, value: { header } }) => header.state === "confirmed" && openSheetOf(id, asks) !== undefined)
 })
 
-/** `says`: how the sheet and a trial are called. */
-const waitingForOwner = Effect.fnUntraced(function*(says: { readonly sheet: string; readonly trial: (title: string) => string }) {
+/** Each action for the owner counts once, however many items it holds. */
+const waitingForOwner = Effect.fnUntraced(function*(says: OwnerTexts["progress"]) {
   const records = yield* Records
   const decisions = (yield* records.list("decision")).filter(({ value }) => value.header.state === "asked")
-  const requests = (yield* records.list("request")).filter(({ value }) => toConfirm(value) !== undefined)
+  const requests = (yield* records.list("request")).flatMap((record) => {
+    const action = requestWait(record)
+    if (action === undefined) return []
+    const title = shorten(requestTitle(record.value))
+    return [action === "try" ? says.tried(title) : title]
+  })
   const asks = yield* records.list("product-ask")
   const sheet = openSheet(asks)
   const trials = asks.flatMap(({ value: { header } }) => header.for === "trial" && header.state === "answered" ? [header.milestone!] : [])
@@ -66,7 +73,7 @@ const waitingForOwner = Effect.fnUntraced(function*(says: { readonly sheet: stri
     ...decisions.map(({ id, value }) => shorten(titleOf(value) ?? id)),
     ...(sheet?.value.header.state === "answered" ? [says.sheet] : []),
     ...yield* Effect.forEach(trials, (id) => Effect.map(milestoneTitle(id), (title) => says.trial(shorten(title)))),
-    ...requests.map(({ value }) => shorten(requestTitle(value)))
+    ...requests
   ]
 })
 

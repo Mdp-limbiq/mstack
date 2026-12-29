@@ -27,7 +27,7 @@ const usageOf = (command: string, its: Form): string => {
 const inputs = {
   none: "",
   prose: "On standard input, the text as it is:",
-  page: "On standard input, the text as it is. Before it, if they are needed, these keys in YAML between two lines of `---`:",
+  page: "On standard input, optionally start with these keys in YAML between two lines of `---`:",
   keys: "On standard input, YAML with these keys:",
   ndjson: "On standard input, one JSON object for each line:",
   lines: "On standard input, one for each line:"
@@ -45,6 +45,9 @@ export const helpOfForm = (its: Contract, word: string): string => {
   const fields = now(form.input)
   const of = (from: Field["from"]) => fields.filter(([, one]) => one.from === from)
   const kind = inputKindOf(form)
+  const doc = (one: Field) => one.required ? one.doc : `${one.doc}. Optional`
+  const prose = of("input").find(([, one]) => one.shape === "prose")?.[1]
+  const named = of("input").filter(([, one]) => one.shape !== "prose")
   return [
     `${form.does}\n\nUsage: ${usageOf(commandOf(its.name, word), form)}\n`,
     of("argument").length === 0 ? "" : `\n${columns(of("argument").map(([key, one]) => [one.value ?? `<${optionName(key)}>`, one.doc]))}`,
@@ -55,7 +58,9 @@ export const helpOfForm = (its: Contract, word: string): string => {
         ...(form.writes !== false ? [["--request-id <uuid>", "Giving it twice with the same id changes nothing the second time"] as const] : [])
       ])
     }`,
-    kind === "none" ? "" : `\n${inputs[kind]}\n${columns(of("input").map(([key, one]) => [key, one.required ? one.doc : `${one.doc}. Optional`]))}`,
+    kind === "none" ? "" : `\n${inputs[kind]}\n${columns(named.map(([key, one]) => [key, doc(one)]))}`,
+    kind === "page" ? "\nAfter the second `---`, the text as it is:\n" : "",
+    prose === undefined ? "" : `  ${doc(prose)}\n`,
     "\nEnds with 0 done or yes, 1 refused or no, 2 used wrongly, 3 could not run, 4 time ran out.\n"
   ].join("")
 }

@@ -41,14 +41,14 @@ describe("a command there", () => {
   it.live("a server with another version is told which side to update, and does nothing", () =>
     Effect.gen(function*() {
       const two = yield* makeTwo
-      two.answers({ version: "2.1.0" })
+      two.answers({ version: "3.1.0" })
       assert.include((yield* Effect.flip(two.run("inbox"))).message, "Update this computer")
-      two.answers({ version: "1.9.3" })
+      two.answers({ version: "2.9.3" })
       assert.include((yield* Effect.flip(two.writes("answer", ["x"]))).message, "Update casa")
       assert.deepStrictEqual([two.arrived(), yield* two.machine.rows("pending")], [[], []])
-      two.answers({ version: "2.0.99" })
+      two.answers({ version: "3.0.99" })
       assert.strictEqual((yield* two.run("inbox")).code, 0)
-      assert.strictEqual(yield* two.remote.version("casa"), "2.0.99")
+      assert.strictEqual(yield* two.remote.version("casa"), "3.0.99")
     }).pipe(Effect.scoped))
 
   it.live("a server with no mstack says so, and what was given is not kept", () =>

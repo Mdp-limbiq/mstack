@@ -15,7 +15,7 @@ They hold in every project from its first day.
 4. **Test and production are separate.** A test key that opens production is a role that has production.
 5. **The owner's personal and root accounts never release.**
 6. **No secret goes through the chat,** a message, a request or a file. It is typed or made in the page of the provider.
-7. **Each credential has a date to be changed, or expires by itself.**
+7. **Each credential has a date to be changed, or expires by itself.** The owner gives the date. With none, write `rotation: { due: null }` and ask for it: never make one up.
 8. **Each credential has a log** of who used it and when, and the inventory names it.
 9. **The leak procedure is written** in `runbooks/leak.md`, and its drill is done with a made-up key before the first production credential exists.
 10. A release that deletes data or changes identities or permissions is shown to him apart.

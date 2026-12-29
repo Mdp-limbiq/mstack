@@ -16,6 +16,7 @@ import { Store } from "../../core/services/store.ts"
 import { Dsh } from "../roles/dsh.ts"
 import { settings } from "../../core/settings.ts"
 import { AtWork, freePlace } from "./at-work.ts"
+import { MissingModelRow } from "./model-of.ts"
 import { isDone, isStillFor, isWanted } from "./over.ts"
 import { giveUp } from "./pass-up.ts"
 import { putBack } from "./put-back.ts"
@@ -82,9 +83,9 @@ const takePlace = Effect.fnUntraced(function*(address: Address, tasks: ReadonlyA
 })
 
 /** Starts a turn that has a place: the session is `busy` before dsh knows it, so that a cut in between is found. */
-const startTurn = Effect.fnUntraced(function*<E, R>(session: Uuid, place: Scope.Closeable, given: ReadonlyArray<InboxRow>, start: Effect.Effect<void, E, R>) {
+const startTurn = Effect.fnUntraced(function*<E, R>(address: Address, session: Uuid, place: Scope.Closeable, given: ReadonlyArray<InboxRow>, start: Effect.Effect<void, E, R>) {
   const store = yield* Store
-  const { busySince, places } = yield* AtWork
+  const { busySince, places, waitingForModel } = yield* AtWork
   places.set(session, place)
   busySince.set(session, yield* Clock.currentTimeMillis)
   yield* store.transaction((tx) =>
@@ -99,10 +100,11 @@ const startTurn = Effect.fnUntraced(function*<E, R>(session: Uuid, place: Scope.
     Effect.tapError(() =>
       Effect.andThen(
         Effect.andThen(freePlace(session), Effect.sync(() => void busySince.delete(session))),
-        store.transaction((tx) => Effect.andThen(putBack(tx, session), tx.update("session", { id: session }, { state: "idle" })))
+        store.transaction((tx) => Effect.andThen(putBack(tx, session, false), tx.update("session", { id: session }, { state: "idle" })))
       )
     )
   )
+  waitingForModel.delete(address)
 })
 
 /** A repair starts with a clean conversation when the one of its writer is long, or the table gives it another model. */
@@ -133,7 +135,8 @@ const saysADuty: ReadonlyArray<MessageKind> = [...attemptMessages, "duty.escalat
  */
 const keepWhatIsOwed = Effect.fnUntraced(function*(address: Address, tasks: ReadonlyArray<Task>, isOpen: boolean) {
   const store = yield* Store
-  const now = new Set(tasks.map(({ id }) => id))
+  // An older supervisor may have sent another reminder after the giver replied.
+  const now = new Set(tasks.flatMap(({ duty, id }) => duty.kind === "pending" && duty.given > 0 ? [] : [id]))
   const rows = yield* store.rows("inbox", { address, kind: { in: saysADuty }, state: { in: ["waiting", "dropped"] } })
   const changed = rows.filter(({ message, state }) => (state === "waiting") !== now.has(message))
   // With no session, and nobody wanted for it, what comes back would be dropped again in this pass, and so in every pass
@@ -169,7 +172,7 @@ const giveWaiting = Effect.fnUntraced(function*(address: Address, open: SessionR
     if (open !== undefined) yield* bringFolder(address, open.role)
     const news = yield* newsFor(address, session)
     const words = [...news, ...yield* wordsFor(session, waiting)]
-    yield* startTurn(session, place, waiting, Effect.flatMap(Sessions, ({ message }) => message(session, words))).pipe(
+    yield* startTurn(address, session, place, waiting, Effect.flatMap(Sessions, ({ message }) => message(session, words))).pipe(
       // It did not get there, so it is news the next time too
       Effect.onError(() => Effect.sync(() => void said.delete(session)))
     )
@@ -202,7 +205,7 @@ const remind = Effect.fnUntraced(function*(address: Address, undone: ReadonlyArr
     const text = yield* withDroppedQuestions(address, goalText(undone))
     // Before it is there: its first round asks whether it goes on
     atWork.goals.set(session, undone.map(({ duty: { id, revision } }) => ({ id, revision })))
-    yield* startTurn(session, place, [], goals.create(session, { text, rounds })).pipe(
+    yield* startTurn(address, session, place, [], goals.create(session, { text, rounds })).pipe(
       Effect.tapError(() => Effect.sync(() => void atWork.goals.delete(session)))
     )
   }).pipe(Effect.onError(() => Scope.close(place, Exit.void)))
@@ -283,7 +286,7 @@ const tasksThatSomebodyHas = Effect.gen(function*() {
 export const giveAll = Effect.gen(function*() {
   const store = yield* Store
   const { logger } = yield* Dsh
-  const { failing, remindAt, rests } = yield* AtWork
+  const { failing, remindAt, rests, waitingForModel } = yield* AtWork
   const at = yield* Clock.currentTimeMillis
   for (const [id, until] of remindAt) if (until <= at) remindAt.delete(id)
   const idle = new Set((yield* store.rows("session", { state: "idle" })).map(({ id }) => id))
@@ -301,6 +304,13 @@ export const giveAll = Effect.gen(function*() {
       // One that cannot be given does not hold the others
       Effect.catch((error) =>
         Effect.gen(function*() {
+          if (error instanceof MissingModelRow) {
+            if (!waitingForModel.has(address)) {
+              waitingForModel.add(address)
+              logger.info(`${address} waits: ${error.says}`)
+            }
+            return
+          }
           const until = (yield* Clock.currentTimeMillis) + (yield* settings).duties.retry_seconds * 1000
           rests.set(address, { times: rests.get(address)?.times ?? 0, until })
           logger.error(`something of ${address} was not given: ${error.message}`)

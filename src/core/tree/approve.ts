@@ -83,6 +83,11 @@ export const enqueue = Effect.fnUntraced(function*(change: ChangeName) {
       }))
       return
     }
+    if (now.facts.architectureDue?.length) {
+      // A pass from before the upgrade may still need its first announcement.
+      yield* stages.announce(tx, change, Effect.void)
+      return
+    }
     const row = { change, commit, by, at: now.since } as const
     yield* stages.announce(tx, change, Effect.gen(function*() {
       yield* tx.insert("approval", row)

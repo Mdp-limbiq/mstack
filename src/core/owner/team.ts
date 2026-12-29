@@ -1,6 +1,5 @@
 import { Effect, Option } from "effect"
-import { idOfPending, stateOf } from "../pending/now.ts"
-import { Records } from "../services/records.ts"
+import { stillOwed } from "../pending/now.ts"
 import { Address, parseAddress, roleOf } from "../schema/address.ts"
 import { dutyId } from "../schema/duties.ts"
 import type { Time, Uuid } from "../schema/ids.ts"
@@ -71,10 +70,8 @@ export const teamMessages = Effect.gen(function*() {
   const unread = all.filter(({ isShown, row }) => (row.kind === "reply" || row.kind === "happened") && !isShown)
   const questions = yield* Effect.filter(all.filter(({ row }) => row.kind === "question"), ({ row }) =>
     Effect.map(store.row("outbox", { reply_to: row.message, from_address: controller }), (answer) => answer === undefined))
-  const pending = yield* Effect.filter(all.filter(({ row }) => row.kind === "pending" && row.wakes === "yes"), Effect.fnUntraced(function*({ row }) {
-    const found = yield* (yield* Records).find("pending", idOfPending(row.subject))
-    return found !== undefined && (yield* stateOf(found.value.header)) === "open"
-  }))
+  const pending = yield* Effect.filter(all.filter(({ row }) => row.kind === "pending" && row.wakes === "yes"), ({ row, since }) =>
+    stillOwed(row.subject, since))
   return [...yield* passedUp(all), ...unread, ...questions, ...pending].sort((a, b) => a.seq - b.seq)
 })
 

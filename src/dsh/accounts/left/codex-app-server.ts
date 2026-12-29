@@ -3,11 +3,12 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { Left, LeftReader } from "../../../core/accounts/left.ts"
 import { identityOf } from "../../../core/accounts/identity.ts"
+import { Place } from "../../../core/program/place.ts"
 import { version } from "../../../core/program/version.ts"
 import { Unavailable } from "../../../core/schema/errors.ts"
 import { Time } from "../../../core/schema/ids.ts"
 import type { Account } from "../../../core/schema/machine/index.ts"
-import { Processes } from "../../../core/services/platform.ts"
+import { Files, Processes } from "../../../core/services/platform.ts"
 
 // What is left of a plan, asked to the owner's own Codex. It reads its own sign-in, starts no turn, and mstack never
 // opens its files. No answer of it goes in an error: it may have the address of mail of whoever signed in.
@@ -69,7 +70,16 @@ const ofLimits = ({ rateLimitResetCredits, rateLimits: { credits, primary, secon
   return its.length === 0 || rateLimitResetCredits == null ? its : [...its, ofAmount("saved resets", rateLimitResetCredits.availableCount)]
 }
 
-const folderOf = (path: string) => path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path
+/** An account that already names a folder keeps it, also when the owner signs in again. */
+export const codexFolder = (mstackHome: string, { id, quota_from: path }: Account) => {
+  if (path === undefined) return join(mstackHome, "credentials", "codex", id)
+  return path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path
+}
+
+export const signInCommand = (provider: string, account: string) => `mstack account sign-in ${provider} ${account}`
+
+const signedOut = ({ id, provider }: Account) =>
+  failed(`it is not signed in to a plan for ${id}. Run \`${signInCommand(provider, id)}\` in a terminal`)
 
 /** Its answers, each one by the number of its question. */
 const open = Effect.fnUntraced(function*(folder: string) {
@@ -77,7 +87,7 @@ const open = Effect.fnUntraced(function*(folder: string) {
     cleanEnv: true,
     env: { PATH: process.env["PATH"] ?? "", HOME: homedir(), CODEX_HOME: folder },
     endAfter: "2 seconds"
-  })
+  }).pipe(Effect.mapError((error) => error.says.includes("ENOENT") ? failed("codex was not found. Install Codex CLI and put codex on PATH") : error))
   const waiting = new Map<number, Deferred.Deferred<unknown, Unavailable>>()
   const gone = yield* Deferred.make<never, Unavailable>()
   const hear = Effect.fnUntraced(function*(line: string) {
@@ -122,16 +132,17 @@ const refuseAnother = (account: Account, mail: string | null | undefined) => {
   return isSame ? undefined : failed(`it is signed in to an account that is not ${account.id}`)
 }
 
-const read: LeftReader = (account, { left }) =>
+const read: LeftReader = (account) =>
   Effect.gen(function*() {
-    if (account.quota_from === undefined) {
-      return yield* new Unavailable({ needs: left?.needs ?? "the Codex of the owner", says: `accounts.yaml has no \`quota_from\` for ${account.id}` })
-    }
-    const codex = yield* open(folderOf(account.quota_from))
+    const folder = codexFolder((yield* Place).mstackHome, account)
+    // Only the owner makes the folder. Starting Codex could make it too.
+    const there = yield* (yield* Files).info(folder).pipe(Effect.mapError(() => failed("its folder cannot be read")))
+    if (there === undefined) return yield* signedOut(account)
+    const codex = yield* open(folder)
     yield* codex.ask("initialize", { clientInfo: { name: "mstack", title: "mstack", version } }, Schema.Unknown)
     yield* codex.send({ method: "initialized" })
     const who = (yield* codex.ask("account/read", { refreshToken: false }, Who)).account
-    if (who?.type !== "chatgpt") return yield* failed(`it is not signed in to a plan, so it is not ${account.id}`)
+    if (who?.type !== "chatgpt") return yield* signedOut(account)
     const no = refuseAnother(account, who.email)
     if (no !== undefined) return yield* no
     const its = ofLimits(yield* codex.ask("account/rateLimits/read", null, Limits))

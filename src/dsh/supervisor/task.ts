@@ -35,8 +35,8 @@ export const taskOf = (duty: OwedNow, attempts = defaults.duties.attempts): Task
   return {
     who: passed_to ?? address,
     duty,
-    // It waits for the role above, and that one waits for nothing more than the limit of the request
-    waits: passed && waits_for !== "limit" ? null : waits_for,
+    // A pending tells the giver once. Other duties give the role above its own turns.
+    waits: passed && duty.kind !== "pending" && waits_for !== "limit" ? null : waits_for,
     passed,
     attempts,
     used: attempt % attempts,
@@ -101,14 +101,14 @@ export { above }
 
 /** What passes to the general CTO, because the role above that had it left before it said anything. Undefined while it is there. */
 export const leftBehind = Effect.fnUntraced(function*({ duty, passed, who }: Task) {
-  if (!passed || !(yield* isGone(who))) return undefined
+  if (!passed || duty.kind === "pending" || !(yield* isGone(who))) return undefined
   return yield* passedTo(duty, who, generalCto, "unanswered")
 })
 
 /** What passing it up says. It reads the records, so it is asked before the transaction. */
 export const passedUp = Effect.fnUntraced(function*({ duty, who, passed }: Task, why: Why) {
-  // Only the first step is back to the giver. After that the ordinary chain goes on.
-  const record = !passed && dutyKinds[duty.kind].above === "giver"
+  if (passed && duty.kind === "pending") return undefined
+  const record = dutyKinds[duty.kind].above === "giver"
     ? yield* (yield* Records).find("pending", idOfPending(duty.subject))
     : undefined
   const giver = record === undefined ? undefined : yield* reportsTo(record.value.header)

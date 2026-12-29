@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { makeModelServer, quotaEnded, say, badSignIn, serverFailed } from "../../../test/support/model-server/index.ts"
 import type { Step } from "../../../test/support/model-server/index.ts"
 import { layerAccounts, monthRow } from "../../core/accounts/index.ts"
@@ -11,12 +11,16 @@ import { parseCommand } from "../../core/program/arguments.ts"
 import type { Caller } from "../../core/program/caller.ts"
 import { parseYaml } from "../../core/schema/codec.ts"
 import { Unavailable } from "../../core/schema/errors.ts"
+import { AccountId } from "../../core/schema/ids.ts"
 import type { AnyProgram } from "../../core/program/contract.ts"
 import { accountAdd } from "../../core/program/contracts/account/add.ts"
-import { Credentials } from "../../core/services/accounts.ts"
+import { findPlace } from "../../core/program/find-place.ts"
+import { Place } from "../../core/program/place.ts"
+import { Accounts, Credentials } from "../../core/services/accounts.ts"
 import { Files } from "../../core/services/platform.ts"
 import { MachineStore } from "../../core/services/store.ts"
 import { documentOf } from "../../dsh/accounts/document.ts"
+import { makeCodex, signedInAs } from "../../dsh/accounts/fixtures/codex.ts"
 import { recordAt } from "../../dsh/accounts/fixtures/document.ts"
 import { redirectFetch } from "../../dsh/accounts/fixtures/redirect.ts"
 import { makeTokenServer, passDoor } from "../../dsh/accounts/fixtures/token-server.ts"
@@ -28,6 +32,8 @@ import add from "./add.ts"
 import check from "./check.ts"
 import list from "./list.ts"
 import pool from "./pool.ts"
+import providers from "./providers.ts"
+import signIn from "./sign-in.ts"
 
 const owner: Caller = { _tag: "Owner", inputIsTerminal: true }
 const none = { accounts: [], pools: {} }
@@ -99,7 +105,7 @@ describe("account add, with a browser", () => {
     Effect.gen(function*() {
       const server = yield* page("bruno@example.com")
       const heard: Array<string> = []
-      const added = yield* by(owner, { answers: ["sí", ""], page: server.browser }, heard).once(add, plan)
+      const added = yield* by(owner, { answers: ["sí"], page: server.browser }, heard).once(add, plan)
       assert.deepStrictEqual(added, { account: "plan-1", provider: "chatgpt-plan", pool: "main", projects: ["all"] })
       const file = yield* fileOf
       const [account] = file["accounts"]
@@ -107,8 +113,9 @@ describe("account add, with a browser", () => {
       assert.hasAllKeys(account.consent, ["background-work", "keep-paid-credits-off"])
       assert.deepStrictEqual(file["pools"], { main: { account: "plan-1", projects: "all" } })
       assert.isTrue(yield* (yield* Credentials).isThere(account))
-      // It asks one consent and the folder, and says that the cap has to be at 100
+      // It asks one consent and gives the command for the account it saved
       assert.lengthOf(heard.filter((line) => line.includes("(sí/no)")), 1)
+      assert.include(heard.at(-1), "mstack account sign-in chatgpt-plan plan-1")
       assert.isTrue(heard.some((line) => line.includes("100 %")))
       assert.notInclude(heard.join() + JSON.stringify([added, file]), "bruno")
     }).pipe(Effect.scoped, Effect.provide(computer())))
@@ -165,10 +172,10 @@ describe("account add, with a browser", () => {
   it.live("a provider that does not say whose it is: the owner does", () =>
     Effect.gen(function*() {
       const server = yield* page(undefined)
-      yield* by(owner, { answers: ["si", "~/.codex", "carla@example.com"], page: server.browser }).once(add, plan)
+      yield* by(owner, { answers: ["si", "carla@example.com"], page: server.browser }).once(add, plan)
       const [account] = (yield* fileOf)["accounts"]
       assert.strictEqual(account.identity, "c***@example.com")
-      assert.strictEqual(account.quota_from, "~/.codex")
+      assert.isUndefined(account.quota_from)
     }).pipe(Effect.scoped, Effect.provide(computer())))
 
   it.live("what cannot be is refused before the page opens", () =>
@@ -305,6 +312,77 @@ const two = {
   pools: { main: { account: "plan-1", projects: ["facturas"] }, other: { account: "plan-2", projects: [] }, spare: { account: "key-1", projects: ["otro"] } }
 }
 
+const outside = (project?: string) => Effect.flatMap(Home, ({ mstackHome }) => {
+  const folder = dirname(mstackHome)
+  return findPlace({ folder, project, env: { HOME: folder } })
+})
+
+describe("account sign-in", () => {
+  const given = { provider: "chatgpt-plan", account: "plan-1" }
+  const folder = Effect.map(Home, ({ mstackHome }) => join(mstackHome, "credentials", "codex", "plan-1"))
+  const windows = { secondary: { used: 37, resets: "2099-12-27T10:00:00.000Z" } }
+
+  it.live("only the owner at a terminal can sign in to the folder of a plan", () =>
+    Effect.gen(function*() {
+      yield* makeCodex({})
+      const callers: ReadonlyArray<Caller> = [generalCto, controller, { _tag: "Supervisor" }, { _tag: "Service" }, { _tag: "Owner", inputIsTerminal: false }]
+      for (const caller of callers) assert.strictEqual(yield* by(caller).refusal(signIn, given), "not-the-owner")
+      assert.strictEqual(yield* by(owner).refusal(signIn, { ...given, provider: "openai-key" }), "other-provider")
+      assert.strictEqual(yield* by(owner).refusal(signIn, { ...given, account: "missing" }), "no-such-account")
+      assert.strictEqual((yield* by(owner).error(signIn, { provider: "openai-key", account: "key-1" }))._tag, "Misused")
+      assert.isUndefined(yield* (yield* Files).info(dirname(yield* folder)))
+    }).pipe(Effect.scoped, Effect.provide(computer({ accounts: two }))))
+
+  it.live("the owner signs in once outside a project and sees the windows of that private folder", () =>
+    Effect.gen(function*() {
+      const codex = yield* makeCodex(signedInAs("ana@example.com", windows))
+      const home = yield* folder
+      const files = yield* Files
+      assert.isUndefined(yield* files.info(home))
+      const text = yield* read(signIn, "only", given, { caller: owner })
+      assert.include(text, "Semana: 37 % usado")
+      assert.notInclude(text, "@")
+      assert.strictEqual((yield* files.info(home))!.mode, 0o700)
+      assert.deepStrictEqual((yield* codex.askedIn(home)).map(({ args, method }) => args ?? method),
+        [["login"], ["app-server"], "initialize", "initialized", "account/read", "account/rateLimits/read"])
+      const kept = (yield* (yield* Accounts).now(AccountId.make("plan-1"))).windows
+      assert.deepInclude(kept.find(({ window }) => window === "week"), { used_percent: 37, error: null })
+      assert.isUndefined((yield* fileOf)["accounts"][0].quota_from)
+    }).pipe(Effect.provideServiceEffect(Place, outside()), Effect.scoped, Effect.provide(computer({ accounts: two }))))
+
+  it.live("an account that names a folder signs in there and keeps quota_from", () =>
+    Effect.gen(function*() {
+      const codex = yield* makeCodex(signedInAs("ana@example.com", windows))
+      const account = { ...two.accounts[0]!, quota_from: codex.folder }
+      yield* Effect.gen(function*() {
+        yield* by(owner).once(signIn, given)
+        assert.deepStrictEqual((yield* codex.asked).slice(0, 2).map(({ args }) => args), [["login"], ["app-server"]])
+        assert.strictEqual((yield* fileOf)["accounts"][0].quota_from, codex.folder)
+        assert.isUndefined(yield* (yield* Files).info(yield* folder))
+      }).pipe(Effect.provide(computer({ accounts: { accounts: [account], pools: {} } })))
+    }).pipe(Effect.scoped, Effect.provide(layerMachine())))
+
+  it.live("another account is refused in Spanish without showing its mail or asking for its windows", () =>
+    Effect.gen(function*() {
+      const codex = yield* makeCodex(signedInAs("berta@example.com", windows))
+      const error = yield* by(owner).error(signIn, given)
+      assert.include(error.message, "otra cuenta, distinta de «plan-1»")
+      assert.include(error.message, "No se mostrará nada")
+      assert.notMatch(error.message + JSON.stringify(error), /@|berta|37 %/)
+      assert.notInclude((yield* codex.askedIn(yield* folder)).map(({ method }) => method), "account/rateLimits/read")
+    }).pipe(Effect.scoped, Effect.provide(computer({ accounts: two }))))
+
+  it.live("when codex is missing the owner learns what to put on PATH", () =>
+    Effect.gen(function*() {
+      const codex = yield* makeCodex({})
+      // The fixture restores PATH when the scope closes
+      process.env["PATH"] = codex.folder
+      const error = yield* by(owner).error(signIn, given)
+      assert.strictEqual(error._tag, "Unavailable")
+      assert.include(error.message, "Instala Codex CLI y agrega codex al PATH")
+    }).pipe(Effect.scoped, Effect.provide(computer({ accounts: two }))))
+})
+
 describe("account pool", () => {
   it.live("the owner says which projects use it, inside what its provider allows", () =>
     Effect.gen(function*() {
@@ -325,7 +403,54 @@ describe("account pool", () => {
     }))))
 })
 
+describe("before init", () => {
+  it.live("account list shows only pools open to all projects, with their accounts and models", () =>
+    Effect.gen(function*() {
+      for (const caller of [owner, controller]) {
+        const rows = yield* act(list, "only", {}, { caller })
+        assert.lengthOf(rows, 1)
+        assert.deepInclude(rows[0], { pool: "main", account: "plan-1", provider: "chatgpt-plan", monthly_usd: null })
+        assert.isAbove(rows[0]!["models"].length, 1)
+      }
+    }).pipe(Effect.provideServiceEffect(Place, outside()), Effect.scoped, Effect.provide(computer({
+      accounts: {
+        accounts: two.accounts,
+        pools: { main: { account: "plan-1", projects: "all" }, spare: two.pools.spare },
+        by_pool: { facturas: { main: "plan-2" } }
+      }
+    }))))
+
+  it.live("account providers shows every provider to the owner and controller without a project", () =>
+    Effect.gen(function*() {
+      const all = yield* (yield* Accounts).providers
+      assert.isNotEmpty(all)
+      for (const caller of [owner, controller]) {
+        const rows = yield* act(providers, "only", {}, { caller })
+        assert.deepStrictEqual(rows.map(({ provider }) => provider), all.map(({ id }) => id))
+      }
+    }).pipe(Effect.provideServiceEffect(Place, outside()), Effect.scoped, Effect.provide(computer())))
+
+  it.live("account list and account providers still refuse an unknown --project", () =>
+    Effect.gen(function*() {
+      for (const program of [list, providers]) {
+        const error = yield* Effect.flip(act(program, "only", {}, { caller: owner }))
+        assert.strictEqual(error._tag, "Misused")
+        assert.include(error.message, "no project `missing`")
+      }
+    }).pipe(Effect.provideServiceEffect(Place, outside("missing")), Effect.scoped, Effect.provide(computer())))
+})
+
 describe("account list", () => {
+  it("lists the chosen account once in its pool even when it was saved without a pool", () =>
+    Effect.gen(function*() {
+      for (const caller of [generalCto, owner]) {
+        const rows = yield* act(list, "only", {}, { caller })
+        assert.deepStrictEqual(rows.map(({ pool, account }) => [pool, account]), [["main", "plan-2"]])
+      }
+    }).pipe(Effect.scoped, Effect.provide(computer({
+      accounts: { accounts: two.accounts.slice(0, 2), pools: { main: two.pools.main }, by_pool: { facturas: { main: "plan-2" } } }
+    }))))
+
   it.live("a role sees the pools of its project, and the owner also what is saved", () =>
     Effect.gen(function*() {
       const rows = yield* act(list, "only", {}, { caller: generalCto })

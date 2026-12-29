@@ -28,6 +28,9 @@ const limits = (old: boolean) => Schema.Struct({
     silent_minutes: range(15, old ? 180 : 60),
     long_turn_minutes: range(60, 720)
   }),
+  accounts: Schema.Struct({
+    low_percent: range(0, 100)
+  }),
   admission: Schema.Struct({
     cores_per_run: range(6, 64),
     start_seconds: range(old ? 150 : 180, 900),
@@ -54,6 +57,7 @@ const limits = (old: boolean) => Schema.Struct({
     copies: range(old ? 1 : 3, 31),
     call_days: range(30, 365),
     retention_days: range(1, 3650),
+    prepared_days: range(1, 365),
     orphan_hours: range(24, 720),
     event_page: range(50, 2000),
     evidence_characters: range(100, 6000),
@@ -79,6 +83,7 @@ export const knownFields = <F extends Schema.Struct.Fields>(shape: Schema.Struct
 const { lease_hours, ...admission } = Settings.fields.admission.fields
 export const overridable = {
   duties: Settings.fields.duties.fields,
+  accounts: Settings.fields.accounts.fields,
   admission,
   hours: Settings.fields.hours.fields,
   kept: Settings.fields.kept.fields
@@ -88,6 +93,7 @@ const group = <F extends Schema.Struct.Fields>(fields: F) => Schema.optionalKey(
 
 export const Overrides = knownFields(Schema.Struct({
   duties: group(overridable.duties),
+  accounts: group(overridable.accounts),
   admission: group(overridable.admission),
   hours: group(overridable.hours),
   kept: group(overridable.kept)

@@ -1,3 +1,4 @@
+import { accountLowTable } from "./account-low.ts"
 import { accountStateTable } from "./account-state.ts"
 import { accountWindowTable } from "./account-window.ts"
 import { approvalTable } from "./approval.ts"
@@ -74,6 +75,7 @@ export const machineTables = {
   waiting: waitingTable,
   account_state: accountStateTable,
   account_window: accountWindowTable,
+  account_low: accountLowTable,
   call: callTable,
   failure: failureTable,
   salt: saltTable,
@@ -82,6 +84,7 @@ export const machineTables = {
   lease: leaseTable
 } as const
 
+export * from "./account-low.ts"
 export * from "./account-state.ts"
 export * from "./account-window.ts"
 export * from "./approval.ts"

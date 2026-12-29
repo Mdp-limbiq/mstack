@@ -19,6 +19,7 @@ import { Dsh } from "../../roles/dsh.ts"
 import { AtWork } from "../at-work.ts"
 import type { Host } from "../host.ts"
 import { tellOwner } from "../../../core/duties/state/tell-owner.ts"
+import { tellLow } from "../low.ts"
 import { choiceOf } from "../session-of.ts"
 import { dropGoal, tasksNow } from "../settle.ts"
 import { orEvery } from "../ticks.ts"
@@ -67,8 +68,10 @@ export const tellNotRead = Effect.gen(function*() {
 export const readEveryTenMinutes = Effect.gen(function*() {
   const tried = new Map<AccountId, number>()
   const machine = yield* MachineStore
-  yield* Stream.runForEach(orEvery(machine.changes, Effect.succeed(minute)), () =>
-    orSaid("what is left of the accounts was not read", Effect.andThen(readWhatIsDue(tried, usedNow), tellNotRead)))
+  yield* Stream.runForEach(orEvery(machine.changes, Effect.succeed(minute)), () => Effect.gen(function*() {
+    yield* orSaid("what is left of the accounts was not read", Effect.andThen(readWhatIsDue(tried, usedNow), tellNotRead))
+    yield* orSaid("the owner was not told of low quota", tellLow)
+  }))
 })
 
 // ---------------------------------------------------------------- one that is spent, and nobody says until when

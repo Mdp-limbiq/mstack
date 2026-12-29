@@ -3,8 +3,9 @@ import { Place } from "../program/place.ts"
 import type { Project } from "../program/place.ts"
 import type { Opened } from "../records/machine-files.ts"
 import { Unavailable } from "../schema/errors.ts"
-import { AccountId, ProjectName, ProviderId, Text } from "../schema/ids.ts"
+import { AccountId, PoolId, ProjectName, ProviderId, Text } from "../schema/ids.ts"
 import type { Time, Uuid } from "../schema/ids.ts"
+import { Lift } from "../schema/machine/index.ts"
 import type { Accounts } from "../schema/machine/index.ts"
 import type { IntentRow } from "../schema/tables/index.ts"
 import type { KeptCall } from "../services/call-log.ts"
@@ -21,6 +22,8 @@ import { recordsOf, storeOf } from "./project-parts.ts"
 export const UsePlan = Schema.Struct({
   provider: ProviderId,
   to: AccountId,
+  pool: Schema.optionalKey(PoolId),
+  several: Schema.optionalKey(Lift),
   /** All the projects that change with this order, with what each one used. The file has all of them or none. */
   projects: Schema.NonEmptyArray(Schema.Struct({ name: ProjectName, from: Schema.Array(AccountId) })),
   /** What the owner wrote in the chat. Null: they were at their keyboard. */
@@ -28,25 +31,48 @@ export const UsePlan = Schema.Struct({
 })
 export type UsePlan = typeof UsePlan.Type
 
-/** The file with the account in each project of the plan. */
-export const withUse = (accounts: Accounts, { projects, provider, to }: UsePlan): Accounts => ({
-  ...accounts,
-  used: { ...accounts.used, ...Object.fromEntries(projects.map(({ name }) => [name, { ...accounts.used?.[name], [provider]: to }])) }
-})
+/** A provider-wide choice clears even a pool that already uses the chosen account. */
+export const choicesOf = (file: Accounts, project: ProjectName, provider: ProviderId) =>
+  Object.entries(file.by_pool?.[project] ?? {}).flatMap(([pool, id]) =>
+    file.accounts.some((one) => one.id === id && one.provider === provider) ? [PoolId.make(pool)] : [])
+
+/** The lift and all the choices are one write, including when recovery finishes the order. */
+export const withUse = (accounts: Accounts, { projects, provider, to, pool, several }: UsePlan): Accounts => {
+  const { by_pool, ...rest } = accounts
+  const choices = { ...by_pool }
+  const used = { ...accounts.used }
+  for (const { name } of projects) {
+    const own = { ...choices[name] }
+    if (pool === undefined) {
+      used[name] = { ...used[name], [provider]: to }
+      for (const key of choicesOf(accounts, name, provider)) delete own[key]
+    } else own[pool] = to
+    if (Object.keys(own).length === 0) delete choices[name]
+    else choices[name] = own
+  }
+  return {
+    ...rest,
+    ...(pool === undefined && { used }),
+    ...(Object.keys(choices).length > 0 && { by_pool: choices }),
+    ...(several !== undefined && { several: { ...accounts.several, [provider]: several } })
+  }
+}
 
 /** The row of the log and the event, that close the intent. Once each, also when it was cut between them. */
 export const recordUse = Effect.fnUntraced(function*(
   project: Project,
   store: ProjectStore,
   { at, id }: { readonly id: Uuid; readonly at: Time },
-  { projects, provider, to, words }: UsePlan,
+  { projects, provider, to, pool, several, words }: UsePlan,
   kept?: KeptCall
 ) {
   const from = projects.find(({ name }) => name === project.name)?.from ?? []
   const subject = `account/${provider}`
   const records = yield* recordsOf(project)
-  if (!(yield* records.decisionLog).some((row) => row.at === at && row.subject === subject)) {
-    const decision = `${from.join(", ") || "none"} -> ${to}`
+  const scope = pool === undefined ? "" : `pool ${pool}: `
+  const lift = several === undefined ? "" : `, limit on active accounts lifted on ${several.day}`
+  const decision = `${scope}${from.join(", ") || "none"} -> ${to}${lift}`
+  if (!(yield* records.decisionLog).some((row) => row.at === at && row.subject === subject && row.decision === decision)) {
     yield* records.write({
       message: `The owner changes the account of ${provider}: ${decision}`,
       by: "owner",
@@ -56,7 +82,8 @@ export const recordUse = Effect.fnUntraced(function*(
   yield* store.transaction((tx) =>
     Effect.gen(function*() {
       if ((yield* tx.row("intent", { id, done_at: null })) === undefined) return
-      yield* tx.event({ actor: "owner", kind: "account.used", subject: provider, data: { provider, account: to, before: from[0] ?? null, words } })
+      const data = { provider, account: to, before: from[0] ?? null, words, ...(pool !== undefined && { pool }) }
+      yield* tx.event({ actor: "owner", kind: "account.used", subject: provider, data })
       yield* tx.settle(id)
       if (kept !== undefined) yield* tx.keepCall(kept)
     }))
@@ -80,7 +107,12 @@ const finishOne = Effect.fnUntraced(function*(project: Project, store: ProjectSt
     Effect.mapError((error) => new Unavailable({ needs: `the intent ${row.id}`, says: error.message }))
   )
   const { accounts } = opened
-  const isWritten = accounts.used?.[project.name as ProjectName]?.[plan.provider] === plan.to
+  const name = ProjectName.make(project.name)
+  const lift = accounts.several?.[plan.provider]
+  const chosen = plan.pool === undefined
+    ? accounts.used?.[name]?.[plan.provider] === plan.to && choicesOf(accounts, name, plan.provider).length === 0
+    : accounts.by_pool?.[name]?.[plan.pool] === plan.to
+  const isWritten = chosen && (plan.several === undefined || (lift?.day === plan.several.day && lift.words === plan.several.words))
   if (!isWritten && !accounts.accounts.some(({ id, provider }) => id === plan.to && provider === plan.provider)) {
     // The owner took that account out of the file meanwhile, so there is nothing to change to
     yield* store.transaction((tx) => tx.settle(row.id))

@@ -5,7 +5,7 @@ import { change, opens } from "../accounts/fixtures/team.ts"
 import { one } from "../architectures/fixtures/programs.ts"
 import { requestRisk } from "../architectures/risk.ts"
 import { layerDuties } from "../duties/index.ts"
-import { base, changeFile, facturas, requestFile, reviewed, submitted as keptSubmission, uuid, valuesOf } from "../guidance/fixtures/facturas.ts"
+import { architectureFile, base, changeFile, facturas, requestFile, reviewed, submitted as keptSubmission, uuid, valuesOf } from "../guidance/fixtures/facturas.ts"
 import { expectedOf, layerGuidance } from "../guidance/index.ts"
 import { Address } from "../schema/address.ts"
 import { dutyId, dutyMessageId, dutyRevision } from "../schema/duties.ts"
@@ -208,9 +208,10 @@ describe("a change at its review limit", () => {
   const general = Address.make("general-cto")
   const withLimit = (realQueue = false) => {
     const project = startingRecords({ lines: ["web", "api"], limits: { open_changes: 3 } })["project.yaml"]!
+    const decided = architectureFile("2026-12-20-dates", { state: "decided", items: ["WEB-001"] })
     return layerDuties.pipe(
       Layer.provideMerge(layerAdmission),
-      Layer.provideMerge(team({ realQueue, records: { files: { ...someItems, "project.yaml": project }, mstackYaml: { danger: ["src/dates.ts"] } } }))
+      Layer.provideMerge(team({ realQueue, records: { files: { ...someItems, ...decided, "project.yaml": project }, mstackYaml: { danger: ["src/dates.ts"] } } }))
     )
   }
   const disputesTwice = Effect.gen(function*() {

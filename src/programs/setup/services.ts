@@ -10,7 +10,7 @@ import { modeIn, pauseOfRetire, readWanted, wantedPath, writePauseOfRetire, writ
 import { ifAlone } from "./alone.ts"
 import { openStore, storeOf } from "./copies.ts"
 import { hasFolder } from "./folders.ts"
-import { foldersOfPath } from "./here.ts"
+import { foldersOfPath, shellFolder } from "./here.ts"
 import { Installed } from "./installed.ts"
 import { changeReceipt, noteFolders, readReceipt } from "./receipt.ts"
 import type { Receipt, RunsWith, Wanted } from "./receipt.ts"
@@ -37,7 +37,7 @@ const servicePath = Effect.fnUntraced(function*(node: string, had: ReadonlyArray
   const here = yield* foldersOfPath
   const all = had.length === 0 ? here : [...had, ...here].filter((folder) => !ofSystem.includes(folder))
   const kept = yield* Effect.filter(all, (folder) =>
-    temporary.some((one) => `${folder}/`.startsWith(one))
+    !shellFolder(folder) || temporary.some((one) => `${folder}/`.startsWith(one))
       ? Effect.succeed(false)
       : files.info(folder).pipe(Effect.map((info) => info !== undefined), Effect.orElseSucceed(() => false)))
   return [...new Set([dirname(node), ...kept, ...ofSystem])].join(":")

@@ -82,11 +82,13 @@ const ofTheTeam: Readonly<Record<string, Says>> = {
 
 /** What is of everybody. */
 const accounts: Readonly<Record<string, Says>> = {
+  "account.low": says((account) => `The account ${account} has little quota left.`),
   "account.spent": says((account) => `The account ${account} ran out of quota.`),
   "account.open": says((account) => `The account ${account} has quota again.`)
 }
 
 const ofTheOwner: Readonly<Record<string, Says>> = {
+  "account.low": always("An account has little quota left."),
   "account.spent": always("An account ran out of quota."),
   "account.open": always("An account has quota again."),
   "change.merged": ({ subject }) => Effect.map(titleOfChange(subject), (title) => title === undefined ? undefined : `${title.replace(/\.$/, "")} merged.`),

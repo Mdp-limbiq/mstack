@@ -5,6 +5,7 @@ import type { Address } from "../../schema/address.ts"
 import type { ChangeName, Uuid } from "../../schema/ids.ts"
 import { Store } from "../../services/store.ts"
 import type { ProjectTables, Reads } from "../../services/store.ts"
+import { finishPrepared } from "../../tree/prepared.ts"
 import { noSuchChange } from "../facts/read.ts"
 import { holdChange, keepAnswer } from "./caller.ts"
 import { batchThatHolds, closeRows, GivenUp, putBack, recordsOf, saveWork, saysWithout, takeOut } from "./giving-up.ts"
@@ -28,6 +29,7 @@ export const finishGivingUp = Effect.fnUntraced(function*(intent: Uuid, one: Giv
       if (call !== undefined) yield* keepAnswer(tx, call, output)
     })
   )
+  yield* finishPrepared([one.change])
   return output
 })
 

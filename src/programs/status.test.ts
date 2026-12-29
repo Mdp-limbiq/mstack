@@ -9,6 +9,7 @@ import type { ChangeNow } from "../core/services/stages.ts"
 import { MachineStore, Store } from "../core/services/store.ts"
 import { act, actOnce, changeRow, decisionFile, desk, generalCto, itemFile, read, refusal, requestFile } from "./owner-side/fixtures/desk.ts"
 import { duty, inLine, session, spent, waitingSince } from "./owner-side/fixtures/waits.ts"
+import progress from "./progress.ts"
 import requestProgram from "./request.ts"
 import status from "./status.ts"
 
@@ -72,6 +73,24 @@ describe("what is happening", () => {
       yield* setClock()
       expect((yield* texts())[0]).toBe("request 2026-12-23-facturas: draft, «Facturas», waits for the owner to confirm it, since 2026-12-23 06:10")
     }).pipe(Effect.provide(team())))
+
+  it.effect("agrees with progress when a request ends with a proposed limit still on it", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const id = request
+      const current = actOnce(status, "only", { name: id })
+      yield* actOnce(requestProgram, "draft", { id, text: "", limit: { words: "de noche no", not_between: ["22:00", "08:00"] } })
+      expect(yield* current).toMatchObject({ waits: "owner", waits_for: "the owner to confirm another limit" })
+      yield* actOnce(requestProgram, "done", { id }, { caller: generalCto })
+      expect(yield* current).toMatchObject({ state: "done", waits_for: "the controller to try it" })
+      expect(yield* read(progress, "only", {})).toContain("Espera por ti: 1 (probar «Facturas con fecha»)")
+      yield* actOnce(requestProgram, "accept", { id })
+      expect(yield* current).not.toHaveProperty("waits_for")
+      expect(yield* read(progress, "only", {})).toContain("Espera por ti: 0")
+    }).pipe(Effect.provide(team({
+      [`requests/${request}.md`]: requestFile({ state: "taken", items: ["WEB-1"] }),
+      "backlog/WEB-1.md": files["backlog/WEB-1.md"]
+    }))))
 
   it.effect("has a line for each thing and for each wait, with since when", () =>
     Effect.gen(function*() {

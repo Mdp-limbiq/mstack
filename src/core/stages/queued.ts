@@ -7,7 +7,7 @@ import { ctoOf } from "./say/who.ts"
 
 export default stage({
   name: "queued",
-  holds: (facts) => facts.reviewResolution?.state !== "held" && approvalOf(facts) !== undefined && gaveBack(facts) === undefined,
+  holds: (facts) => !facts.architectureDue?.length && facts.reviewResolution?.state !== "held" && approvalOf(facts) !== undefined && gaveBack(facts) === undefined,
   since: (facts) => approvalOf(facts)?.at ?? facts.change.opened_at,
   announces: Effect.fnUntraced(function*(now, before) {
     const row = approvalOf(now)

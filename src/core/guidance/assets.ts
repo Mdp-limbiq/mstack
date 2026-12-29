@@ -88,7 +88,8 @@ const project = ["project.name", "project.instructions"]
 const team = [...project, "project.tools"]
 const change = [...team, "change.name", "change.goal", "change.left_out", "change.proof", "failed.findings"]
 const architecture = [...project, "architecture.slug", "architecture.problem", "architecture.must_hold", "architecture.left_out"]
-const cto = [...project, "project.goal", "project.level", "level.means", "since", "now"]
+const owner = ["owner.language", "owner.style"]
+const cto = [...project, "project.goal", "project.level", "level.means", "since", "now", ...owner]
 const chat = ["owner.style", "wait.step", "since", "now"]
 
 /** What each prompt can ask for even when the builder has no value for it today. */
@@ -101,14 +102,14 @@ export const promptSlots: Readonly<Record<typeof GuideRole.Type, ReadonlyArray<s
     ...change, "project.start", "round", "report", "commit", "workspace.base", "workspace.branch",
     "directed", "round.blocks", "patch.judges", "patch.callers", "patch.models", "patch.pictures", "review.danger", "review.short"
   ],
-  "general-cto": [...cto, "project.reality_test", "project.environments", "owner.language", "lines", "product.sheet", "milestones", "decisions.open"],
+  "general-cto": [...cto, "project.reality_test", "project.environments", "lines", "product.sheet", "milestones", "decisions.open"],
   "line-cto": [...cto, "line", "milestone.title"],
   "infrastructure-cto": [...cto, "project.environments", "target.line", "stage.line", "infrastructure.state", "credentials.line", "infrastructure.events"],
   controller: [...chat, "project.name", "project.goal", "project.environments", "project.where", "controller.folder", "product.sheet"],
   "portfolio-controller": [...chat, "projects"],
   researcher: [...team, "research.question", "research.known", "asked_by", "workspace.path"],
   architect: [
-    ...architecture, "architecture.asked_by", "architecture.decided_by", "architecture.target", "architecture.stage", "architecture.change",
+    ...architecture, ...owner, "architecture.asked_by", "architecture.decided_by", "architecture.target", "architecture.stage", "architecture.change",
     "architecture.exists", "target.line", "stage.line", "architecture.items", "architecture.decisions", "product.sheet", "now"
   ],
   "architecture-reviewer": [
@@ -118,7 +119,7 @@ export const promptSlots: Readonly<Record<typeof GuideRole.Type, ReadonlyArray<s
   documenter: [...project, "changes", "pages", "now"],
   operator: ["project.name", "project.tools", "runbooks", "runbooks.name", "runbooks.cto", "runbooks.text", "now"],
   product: [
-    ...team, "project.goal", "project.reality_test", "asked_by", "product.ask", "product.path", "product.unread",
+    ...team, ...owner, "project.goal", "project.reality_test", "asked_by", "product.ask", "product.path", "product.unread",
     "product.reply", "product.trial", "milestone.title", "serve.how", "now"
   ]
 }

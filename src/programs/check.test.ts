@@ -1,16 +1,20 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
+import { defaultMstackYaml } from "../../test/support/world.ts"
+import { printYaml } from "../core/schema/codec.ts"
 import { ChangeName } from "../core/schema/ids.ts"
 import { Jobs } from "../core/services/host.ts"
 import { Files } from "../core/services/platform.ts"
+import { Tree } from "../core/services/tree.ts"
 import { Store } from "../core/services/store.ts"
 import { callProgram, generalCto, owner, refusalOf, role, supervisor } from "../core/tree/fixtures/call.ts"
 import { layerJobs, layerSandbox } from "../core/tree/fixtures/host.ts"
-import { layerShop, Shop, submitted } from "../core/tree/fixtures/shop.ts"
+import { layerShop, recordsOf, Shop, submitted } from "../core/tree/fixtures/shop.ts"
 import type { ShopOptions } from "../core/tree/fixtures/shop.ts"
 import { makeSignal } from "../core/tree/fixtures/signal.ts"
 import check from "./check.ts"
+import merge from "./merge.ts"
 
 const shopTest = (name: string, options: ShopOptions, test: Effect.Effect<unknown, unknown, any>) =>
   it.live(name, () => Effect.asVoid(test.pipe(Effect.provide(layerShop(options)))) as Effect.Effect<void, unknown>)
@@ -39,6 +43,25 @@ const whileTimePasses = <A, E, R>(waits: Effect.Effect<A, E, R>) =>
 const jobEnds = Effect.flatMap(Jobs, (jobs) => jobs.wait("1"))
 
 describe("from a shell", () => {
+  shopTest("--own tries the commit's preparation and checks without giving a pass to the merge", {
+    noQuick: true, recordFiles: recordsOf("dates"), mstackYaml: { checks: { full: "test -f ready", timeout_minutes: 5 } }
+  }, Effect.gen(function*() {
+    const yaml = printYaml({
+      ...defaultMstackYaml, prepare: "touch ready", prepare_inputs: ["mstack.yaml"],
+      checks: { quick: "echo candidate", full: "test -f ready", timeout_minutes: 5 }
+    })
+    const { commit } = yield* submitted("dates", { "mstack.yaml": yaml }, { approved: "2026-12-21T10:00:00.000Z" })
+    const quick = yield* callProgram(check, owner, { commit, own: true }, { text: true })
+    expect(quick.code).toBe(0)
+    expect(yield* (yield* Files).read(/The whole log: (.*)\n/.exec(quick.text)![1]!)).toContain("candidate")
+    const { answers } = yield* callProgram(check, owner, { commit, own: true, suite: "full" })
+    expect(answers).toMatchObject([{ state: "passed", suite: "full", log: expect.stringMatching(/\.log$/) }])
+    expect(answers[0]!["tree_key"]).not.toBe(yield* (yield* Tree).key(commit, "full"))
+    expect(yield* (yield* Store).row("submission", { commit })).toMatchObject({ quick_key: null, full_key: null, conflict: null })
+    expect((yield* callProgram(merge, supervisor, { run: true })).answers).toMatchObject([{ change: "dates", result: "failed" }])
+    expect(yield* (yield* Tree).base).toBe((yield* Shop).base)
+  }))
+
   shopTest("checks the base when nobody names a commit, with the quick ones when there are", {}, Effect.gen(function*() {
     const { base } = yield* Shop
     const { answers, code } = yield* callProgram(check, owner, {})

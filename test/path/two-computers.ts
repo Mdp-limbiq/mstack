@@ -140,6 +140,8 @@ export const cutTheNetwork = Effect.fnUntraced(function*({ lasts, print = () => 
 
   // ---------------------------------------------------------------- the project starts, from the owner's chat
 
+  notifier.launch()
+  yield* mac.waitFor(mac.row("lease", { name: "notifier" }))
   yield* Effect.promise(() => chat.open())
   yield* runs(`controller here --tool claude --host ${host} --project '${there.project}'`)
   const row = (which: string) => ({ model: which, effort: "medium", pool: "main" })
@@ -159,7 +161,6 @@ export const cutTheNetwork = Effect.fnUntraced(function*({ lasts, print = () => 
     yield* Effect.forkScoped(Effect.flatMap(supervisor.exitCode, (code) =>
       Effect.sync(() => print(`mstack supervise ended with ${code}`))))
     yield* store.waitFor(Effect.map(store.row("service", { name: "dsh" }), (one) => one?.seen_at ?? undefined))
-    notifier.launch()
     yield* Effect.promise(() => chat.write("Hola"))
 
     yield* runs("request draft", asked)

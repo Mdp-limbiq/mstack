@@ -4,7 +4,7 @@ import type { AccountId, PoolId, ProjectName, ProviderId } from "../../schema/id
 import type { Accounts } from "../../schema/machine/index.ts"
 import type { RoleRow } from "../../schema/records/index.ts"
 import type { Opened } from "../machine-files.ts"
-import { accountOf, inUse, poolsOf, providerOf } from "../opened.ts"
+import { accountOf, activeAccounts, inUse, poolsOf, providerOf } from "../opened.ts"
 
 // With which accounts a project starts.
 
@@ -29,10 +29,11 @@ export const takeTheirs = (opened: Opened, project: string) =>
     for (const pool of poolsOf(opened, project)) {
       const its = accountOf(opened, project, pool)
       if (its === undefined || taken.has(its.provider)) continue
-      const { active_accounts } = yield* providerOf(opened, its.provider)
+      const limit = activeAccounts(opened, yield* providerOf(opened, its.provider))
+      if (limit === null) continue
       const theirs = inUse(opened, its.provider, others)
       const [first] = theirs
-      if (active_accounts === null || first === undefined || theirs.has(its.id) || theirs.size < active_accounts) continue
+      if (first === undefined || theirs.has(its.id) || theirs.size < limit) continue
       taken.set(its.provider, { provider: its.provider, account: first, instead: its.id })
     }
     return [...taken.values()] as ReadonlyArray<Taken>

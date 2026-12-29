@@ -6,6 +6,7 @@ import type { ChangeNow } from "../services/stages.ts"
 import { Store } from "../services/store.ts"
 import type { ProjectWrites } from "../services/store.ts"
 import { queueNow } from "./approve.ts"
+import { finishPrepared } from "./prepared.ts"
 
 // Who goes in next: up to eight changes together, or one alone when the batch that had it failed.
 
@@ -37,10 +38,13 @@ export const goOneByOne = Effect.fnUntraced(function*(batch: BatchId, changes: R
 })
 
 /** These had their turn, in a batch of their own or not at all. The one that failed ends with the last of its changes. */
-export const endTurn = Effect.fnUntraced(function*(tx: ProjectWrites, changes: ReadonlyArray<ChangeName>) {
+export const endTurn = Effect.fnUntraced(function*(tx: ProjectWrites, changes: ReadonlyArray<ChangeName>, ended: Array<BatchId>) {
   for (const { id } of yield* tx.rows("batch", { state: "one_by_one" })) {
     yield* tx.update("batch_member", { batch: id, change: { in: changes }, result: "waiting" }, { result: "put_back" })
-    if ((yield* tx.row("batch_member", { batch: id, result: "waiting" })) === undefined) yield* tx.update("batch", { id }, { state: "failed" })
+    if ((yield* tx.row("batch_member", { batch: id, result: "waiting" })) === undefined) {
+      yield* tx.update("batch", { id }, { state: "failed" })
+      ended.push(id)
+    }
   }
 })
 
@@ -52,7 +56,9 @@ const nextAlone = Effect.gen(function*() {
     for (const { change, submission } of yield* store.rows("batch_member", { batch: id, result: "waiting" }, { order: ["position"] })) {
       const now = yield* stages.of(change)
       if (now.stage === "queued" && now.facts.last?.number === submission) return now
-      yield* store.transaction((tx) => endTurn(tx, [change]))
+      const ended: Array<BatchId> = []
+      yield* store.transaction((tx) => endTurn(tx, [change], ended))
+      yield* finishPrepared([], ended)
     }
   }
   return undefined

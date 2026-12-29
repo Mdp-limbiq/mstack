@@ -11,6 +11,7 @@ import { enqueueReady } from "./approve.ts"
 import { readOwn, recoverOwn } from "./asked.ts"
 import { beforeAdvance, checkLink, giveBack, putBack, suiteOf } from "./batch.ts"
 import { build } from "./chain.ts"
+import { checksFor } from "./check-yaml.ts"
 import { whereNow } from "./folder.ts"
 import type { Where } from "./folder.ts"
 import { halfway, merged, moveOf, orTold, publish, settle, stopOf, waits } from "./move.ts"
@@ -115,8 +116,10 @@ const step = Effect.fnUntraced(function*(where: Where) {
     })))
     if (built.chain === undefined) return { results, stops: false } satisfies Step
     const { publishing } = built.chain
-    const suite = yield* suiteOf(where, yield* (yield* Records).mstackYaml(), built.chain)
-    const checked = yield* checkLink(publishing.to, suite)
+    const members = publishing.members.map(({ reviewed }) => reviewed)
+    const { yaml } = yield* checksFor({ ...where, records: yield* Records }, publishing.to, { members })
+    const suite = yield* suiteOf(where, yaml, built.chain)
+    const checked = yield* checkLink(publishing.to, suite, members)
     if (!checked.passed) {
       const [change, ...others] = moveOf(publishing).changes
       if (others.length > 0) {

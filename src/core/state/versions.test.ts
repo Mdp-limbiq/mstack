@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { layer as layerFiles } from "../../platform/files.ts"
-import { database } from "../../platform/sqlite.ts"
+import { database, migrate } from "../../platform/sqlite.ts"
 import { machineTables, projectTables } from "../schema/tables/index.ts"
 import { Files } from "../services/platform.ts"
 import { rowsOf } from "./rows.ts"
@@ -30,6 +30,16 @@ it.live.each([
     expect((yield* sql.unsafe(listed)).map((row) => ({ ...row }))).toEqual(expected)
     expect(yield* sql`pragma user_version`).toEqual([{ user_version: versions.length }])
   }).pipe(Effect.provide(newStore(versions))))
+
+it.live("adds low quota marks to an old machine store without changing its readings", () =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`insert into account_window values ('main', 'week', 10080, 98, null, null, null, '2026-12-23T12:00:00Z', 'plan', null)`
+    const before = yield* sql`select * from account_window`
+    yield* migrate("machine.db", machineVersions)
+    expect(yield* sql`select * from account_window`).toEqual(before)
+    expect(yield* sql`select * from account_low`).toEqual([])
+  }).pipe(Effect.provide(newStore(machineVersions.slice(0, 1)))))
 
 it.live("reads a 2.0.3 store with retired rows and keeps the cost of the writer", () =>
   Effect.gen(function*() {

@@ -7,6 +7,7 @@ import { settingsOf } from "../../core/settings.ts"
 import { leftHalfway, oldBusLogs, oldConversations, oldRunLogs, oldStores, oldTexts } from "./files.ts"
 import { agesAt } from "./old.ts"
 import type { Find, Needs, Old } from "./old.ts"
+import { oldPrepared } from "./prepared.ts"
 import { oldRefs, oldWorkspaces } from "./work.ts"
 
 // `mstack cleanup`: each thing goes by itself, so one that was killed left the rest for the next one.
@@ -19,9 +20,10 @@ export interface Went {
 }
 
 /** The workspaces go last: what is saved from them is of today. */
-const kinds: ReadonlyArray<Find> = [leftHalfway, oldBusLogs, oldStores, oldRunLogs, oldConversations, oldTexts, oldRefs, oldWorkspaces]
+const kinds: ReadonlyArray<Find> = [leftHalfway, oldBusLogs, oldStores, oldPrepared, oldRunLogs, oldConversations, oldTexts, oldRefs, oldWorkspaces]
 
-const goes = Effect.fnUntraced(function*({ path, take, what }: Old<Needs>, dryRun: boolean) {
+const goes = Effect.fnUntraced(function*({ path, take, what, why_left }: Old<Needs>, dryRun: boolean) {
+  if (why_left !== undefined) return [{ what, path, removed: false, why_left }]
   if (dryRun) return [{ what, path, removed: false }] satisfies ReadonlyArray<Went>
   return yield* take.pipe(
     // Somebody began to use it since it was looked for
@@ -49,7 +51,7 @@ export const cleanup = (dryRun: boolean) =>
     const records = yield* Records
     const { retention_days } = (yield* records.get("project")).value.header
     const { kept } = settingsOf(yield* records.mstackYaml(), retention_days)
-    const ages = agesAt(yield* Clock.currentTimeMillis, kept.retention_days, kept.orphan_hours)
+    const ages = agesAt(yield* Clock.currentTimeMillis, kept.retention_days, kept.orphan_hours, kept.prepared_days)
     return Stream.fromIterable(kinds).pipe(
       Stream.flatMap((find) => Stream.fromIterableEffect(find(path, ages))),
       Stream.flatMap((old) => Stream.fromIterableEffect(goes(old, dryRun)))

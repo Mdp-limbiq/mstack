@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
+import type { Duration } from "effect"
 import { ProjectName } from "../core/schema/ids.ts"
 import { Unavailable } from "../core/schema/errors.ts"
 import { MachineStore } from "../core/services/store.ts"
 import { pass, setClock } from "../../test/support/clock.ts"
 import { layerMachineStore } from "../../test/support/store.ts"
 import { isWaiting, waitForWake, waitLease } from "./wait.ts"
-import { addWake, notTaken, positionOf, take, wakeAgain } from "./wakes.ts"
+import { addWake, notTaken, positionOf, take, timeAfter, wakeAgain } from "./wakes.ts"
 
 const facturas = ProjectName.make("facturas")
 const other = ProjectName.make("other")
@@ -21,13 +22,61 @@ const isRunning = (fiber: Fiber.Fiber<unknown, unknown>) => Effect.map(pass("1 s
 const test = (name: string, body: Effect.Effect<void, unknown, MachineStore>) =>
   it.effect(name, () => Effect.andThen(setClock(), body).pipe(Effect.provide(layerMachineStore)), 180_000)
 
+const notifierFor = (lasts: Duration.Input, holder = "first") =>
+  Effect.flatMap(MachineStore, (machine) => machine.transaction((tx) =>
+    tx.put("lease", { name: "notifier", holder, expires_at: timeAfter(tx.at, lasts) })))
+
+describe("a wait without a notifier", () => {
+  test("refuses at once when the notifier lease is missing or expired", Effect.gen(function*() {
+    yield* addWake(facturas, "chat-1", 1)
+    const wait = waitForWake("chat-1", Effect.die("a refused wait must not look for projects"))
+    expect(yield* Effect.flip(wait)).toMatchObject({ _tag: "Refused", rule: "no-notifier" })
+    yield* notifierFor("0 seconds")
+    expect(yield* Effect.flip(wait)).toMatchObject({ _tag: "Refused", rule: "no-notifier" })
+    expect(yield* isWaiting("chat-1")).toBe(false)
+    yield* notifierFor("30 seconds")
+    expect(yield* waitForWake("chat-1", Effect.succeed(["facturas"]))).toBe("needed")
+  }))
+
+  test("refuses after 90 seconds without the notifier and releases the wait", Effect.gen(function*() {
+    yield* notifierFor("30 seconds")
+    const waiting = yield* start()
+    yield* pass("119 seconds")
+    expect(waiting.pollUnsafe()).toBeUndefined()
+    expect(yield* isWaiting("chat-1")).toBe(true)
+    yield* pass("1 second")
+    expect(waiting.pollUnsafe()).toBeDefined()
+    expect(yield* Effect.flip(Fiber.join(waiting))).toMatchObject({ _tag: "Refused", rule: "no-notifier" })
+    expect(yield* isWaiting("chat-1")).toBe(false)
+  }))
+
+  test("keeps waiting through a notifier restart and ends on the next wake", Effect.gen(function*() {
+    yield* notifierFor("30 seconds")
+    const waiting = yield* start()
+    yield* pass("119 seconds")
+    expect(waiting.pollUnsafe()).toBeUndefined()
+    yield* notifierFor("30 seconds", "second")
+    yield* pass("1 second")
+    // A second interruption gets its own time to restart, even when the lease was released.
+    yield* (yield* MachineStore).transaction((tx) => tx.remove("lease", { name: "notifier" }))
+    yield* pass("60 seconds")
+    expect(yield* isRunning(waiting)).toBe(true)
+    yield* notifierFor("30 seconds", "third")
+    yield* addWake(facturas, "chat-1", 1)
+    expect(yield* Fiber.join(waiting)).toBe("needed")
+  }))
+})
+
 describe("a wait", () => {
-  test("ends at once when something arrived before it and nobody took it", Effect.gen(function*() {
+  const withNotifier = (name: string, body: Effect.Effect<void, unknown, MachineStore>) =>
+    test(name, Effect.andThen(notifierFor("2 days"), body))
+
+  withNotifier("ends at once when something arrived before it and nobody took it", Effect.gen(function*() {
     yield* addWake(facturas, "chat-1", 7)
     expect(yield* waitForWake("chat-1", Effect.succeed(["facturas"]))).toBe("needed")
   }))
 
-  test("does not end for what was taken, for another chat, or for a project that this controller left", Effect.gen(function*() {
+  withNotifier("does not end for what was taken, for another chat, or for a project that this controller left", Effect.gen(function*() {
     yield* addWake(facturas, "chat-1", 7)
     yield* take(yield* notTaken("chat-1", ["facturas"]))
     yield* addWake(facturas, "chat-2", 8)
@@ -38,7 +87,7 @@ describe("a wait", () => {
     expect(yield* Fiber.join(waiting)).toBe("needed")
   }))
 
-  test("goes on with nothing to say, is seen alive all that time, and also after the Mac slept", Effect.gen(function*() {
+  withNotifier("goes on with nothing to say, is seen alive all that time, and also after the Mac slept", Effect.gen(function*() {
     const waiting = yield* start()
     for (let step = 0; step < 60; step++) {
       yield* pass("45 seconds")
@@ -51,7 +100,7 @@ describe("a wait", () => {
     expect(yield* isWaiting("chat-1")).toBe(false)
   }))
 
-  test("is replaced by a newer one of the same chat, that goes on", Effect.gen(function*() {
+  withNotifier("is replaced by a newer one of the same chat, that goes on", Effect.gen(function*() {
     const first = yield* start()
     const elsewhere = yield* start("chat-2")
     const second = yield* start()
@@ -63,7 +112,7 @@ describe("a wait", () => {
     expect(yield* Fiber.join(second)).toBe("needed")
   }))
 
-  test("ends when another chat has its place, and wakes for the projects that the chat has now", Effect.gen(function*() {
+  withNotifier("ends when another chat has its place, and wakes for the projects that the chat has now", Effect.gen(function*() {
     let projects: ReadonlyArray<string> | undefined = ["facturas"]
     const now = Effect.suspend(() => Effect.succeed(projects))
     const grows = yield* Effect.forkChild(waitForWake("chat-1", now), { startImmediately: true })
@@ -82,7 +131,7 @@ describe("a wait", () => {
     expect(yield* isWaiting("chat-1")).toBe(false)
   }))
 
-  test("does not say twice the same while the chat is at work, and says it again when nobody read it", Effect.gen(function*() {
+  withNotifier("does not say twice the same while the chat is at work, and says it again when nobody read it", Effect.gen(function*() {
     yield* addWake(facturas, "chat-1", 7)
     const wait = Effect.forkChild(waitForWake("chat-1", Effect.succeed(["facturas"])), { startImmediately: true })
     expect(yield* Fiber.join(yield* wait)).toBe("needed")
@@ -109,7 +158,7 @@ describe("a wait", () => {
     expect(yield* isWaiting("chat-1")).toBe(false)
   }))
 
-  test("does not wake the chat because the store failed for a moment", Effect.gen(function*() {
+  withNotifier("does not wake the chat because the store failed for a moment", Effect.gen(function*() {
     const store = yield* MachineStore
     let failures = 2
     const failing = MachineStore.of({

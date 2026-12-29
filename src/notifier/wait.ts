@@ -1,5 +1,7 @@
 import { Clock, Effect, Schedule } from "effect"
 import { randomUUID } from "node:crypto"
+import { Refused } from "../core/schema/errors.ts"
+import type { Time } from "../core/schema/ids.ts"
 import { MachineStore } from "../core/services/store.ts"
 import { betweenTries } from "./follow.ts"
 import { lineIsOut, needsLine } from "./line-out.ts"
@@ -10,8 +12,16 @@ import { timeAfter, waitLooking } from "./wakes.ts"
 export const waitLease = (chat: string): string => `wait/${chat}`
 export const renewsEvery = "30 seconds"
 const lasts = "90 seconds"
+/** Three leases of the notifier give it time to restart. */
+const restartWithin = "90 seconds"
 /** A chat that is at work reads the line of a wait after its turn. By then it may have another wait, that keeps quiet for this long. */
 const lineLasts = "10 minutes"
+
+const noNotifier = () => new Refused({
+  rule: "no-notifier",
+  says: "The notifier of this computer is not running, so nothing would wake this chat",
+  satisfy: "Read `mstack inbox` now and at each turn, and tell the owner: `mstack setup --install` makes the computer start the notifier, and `mstack notifier` runs it in a terminal"
+})
 
 /**
  * Whether a wait of this chat is alive. One that was killed looks alive until its lease ends, so whoever has the list of
@@ -32,20 +42,28 @@ export const waitForWake = Effect.fnUntraced(function*<E, R>(chat: string, proje
   const name = waitLease(chat)
   const holder = `wait/${randomUUID()}`
 
-  // The newest one takes it from the one before, so it is not the `lease` of the store, that respects who has it
-  yield* Effect.acquireRelease(
-    machine.transaction((tx) => tx.put("lease", { name, holder, expires_at: timeAfter(tx.at, lasts) })),
-    () => Effect.ignore(machine.transaction((tx) => tx.remove("lease", { name, holder })))
-  )
-  const renew = machine.transaction((tx) =>
+  let restartBy: Time | undefined
+  // Only a new wait takes the lease from the one before it.
+  const hold = (first: boolean) => machine.transaction((tx) =>
     Effect.gen(function*() {
-      const its = yield* tx.row("lease", { name })
-      if (its !== undefined && its.holder !== holder) return
+      if (!first) {
+        const its = yield* tx.row("lease", { name })
+        if (its !== undefined && its.holder !== holder) return
+      }
+      const notifier = yield* tx.row("lease", { name: "notifier", expires_at: { after: tx.at } })
+      if (notifier === undefined) {
+        restartBy ??= timeAfter(tx.at, restartWithin)
+        if (first || tx.at >= restartBy) return yield* noNotifier()
+      } else restartBy = undefined
       yield* tx.put("lease", { name, holder, expires_at: timeAfter(tx.at, lasts) })
     })
   )
-  // Its end would wake the chat for nothing, so what fails here is tried again
-  const renewing = Effect.sleep(renewsEvery).pipe(Effect.andThen(Effect.ignore(renew)), Effect.repeat(Schedule.forever))
+  yield* Effect.acquireRelease(
+    hold(true),
+    () => Effect.ignore(machine.transaction((tx) => tx.remove("lease", { name, holder })))
+  )
+  // A store that did not answer says nothing about whether the notifier is running.
+  const renewing = hold(false).pipe(Effect.catchTag("Unavailable", () => Effect.void), Effect.delay(renewsEvery), Effect.forever)
 
   const look = Effect.gen(function*() {
     const its = yield* machine.row("lease", { name })
@@ -58,5 +76,5 @@ export const waitForWake = Effect.fnUntraced(function*<E, R>(chat: string, proje
     return "needed" as const
   })
   const woken = waitLooking(look, betweenTries).pipe(Effect.retry(Schedule.spaced(renewsEvery)))
-  return yield* Effect.raceFirst(woken, Effect.andThen(renewing, Effect.never))
+  return yield* Effect.raceFirst(woken, renewing)
 }, Effect.scoped)

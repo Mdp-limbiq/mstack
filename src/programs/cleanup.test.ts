@@ -1,22 +1,31 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { layerRecords } from "../../test/support/records.ts"
+import { layerStore } from "../../test/support/store.ts"
+import { layer as layerFiles } from "../platform/files.ts"
+import { layer as layerGit } from "../platform/git.ts"
+import { placeIn } from "../core/state/fixtures/project.ts"
+import { finishPrepared, holdPrepared } from "../core/tree/prepared.ts"
 import { callProgram, owner } from "../core/tree/fixtures/call.ts"
 import { layerShop, recordsOf, Shop, submitted } from "../core/tree/fixtures/shop.ts"
 import type { ShopOptions } from "../core/tree/fixtures/shop.ts"
-import { AccountId, Commit, Time, Uuid } from "../core/schema/ids.ts"
+import { Unavailable } from "../core/schema/errors.ts"
+import { AccountId, BatchId, Commit, Time, Uuid } from "../core/schema/ids.ts"
 import { Address } from "../core/schema/address.ts"
 import type { SessionRow } from "../core/schema/tables/index.ts"
-import { Git, Processes } from "../core/services/platform.ts"
+import { Files, Git, Processes } from "../core/services/platform.ts"
 import { Store } from "../core/services/store.ts"
+import { Checks } from "../core/services/tree.ts"
 import { Workspaces } from "../core/services/workspaces.ts"
 import { inOneMessage } from "../core/duties/state/in-one-message.ts"
 import { raiseFlag } from "../core/duties/state/raise-flag.ts"
 import cleanup from "./cleanup.ts"
 import { oldConversations, oldRunLogs, oldTexts } from "./cleanup/files.ts"
 import { agesAt } from "./cleanup/old.ts"
+import { oldPrepared } from "./cleanup/prepared.ts"
 import { oldRefs, oldWorkspaces } from "./cleanup/work.ts"
 
 const shopTest = (name: string, test: Effect.Effect<unknown, unknown, any>, options: ShopOptions = {}) =>
@@ -69,6 +78,73 @@ const closeRecord = Effect.fnUntraced(function*(name: string, at: string) {
 })
 
 describe("cleanup", () => {
+  shopTest("takes old loose prepared copies and keeps recent ones, the base and open work", Effect.gen(function*() {
+    const { project, base } = yield* Shop
+    const store = yield* Store
+    const shared = (yield* (yield* Checks).prepared(Commit.make(base)))!
+    age(shared, old)
+    yield* submitted("going", { "going.txt": "1" }, { item: "WEB-002" })
+    yield* store.transaction((tx) => tx.insert("batch", {
+      id: BatchId.make("b-0001"), state: "one_by_one", at: old, base_commit: Commit.make(base), tip_commit: null, tip_tree: null
+    }))
+    const copy = (suffix: string, days = 4) => dirname(put(join(project, ".mstack", "prepared", "a".repeat(64) + suffix, "made"), ago(days)))
+    const goes = [copy(""), copy(".missing"), copy(".batch.b-0002")]
+    const stays = [shared, copy(".fresh", 2), copy(".going"), copy(".batch.b-0001"), copy(".unexpected.name")]
+    for (const dry_run of [true, false]) {
+      const result = yield* run({ dry_run })
+      expect(result.code).toBe(0)
+      expect(lines(result).map(({ path }) => path).sort()).toEqual([...goes].sort())
+      expect(goes.every((path) => existsSync(path) === dry_run)).toBe(true)
+      expect(stays.every((path) => existsSync(path))).toBe(true)
+    }
+  }), { mstackYaml: { prepare: "echo ready > made", prepare_inputs: ["check.sh"] } })
+
+  it.live("rechecks prepared copies when a check or a session starts after discovery", () => Effect.gen(function*() {
+    const project = yield* (yield* Files).temporaryFolder("prepared-")
+    const store = yield* Store
+    const folder = dirname(put(join(project, ".mstack", "prepared", "a".repeat(64) + ".gone", "made"), ago(4)))
+    const find = oldPrepared(project, agesAt(Date.now(), 90)).pipe(Effect.provide(placeIn(project)))
+    const [copy] = yield* find
+    expect(copy?.path).toBe(folder)
+    const take = copy!.take.pipe(Effect.provide(placeIn(project)))
+    expect(yield* Effect.scoped(Effect.andThen(holdPrepared(store, folder), take))).toBe(false)
+    yield* store.transaction((tx) => tx.insert("check_result", {
+      tree_key: "c".repeat(64) as never, suite: "full", attempt: 1, asked_by: "supervisor" as never, state: "running",
+      exit_code: null, log_path: null, seconds: null, started_at: old, ended_at: null
+    }))
+    expect(yield* take).toBe(false)
+    expect(yield* find).toEqual([])
+    yield* store.transaction((tx) => tx.update("check_result", {}, { state: "interrupted", ended_at: old }))
+    yield* session({ state: "starting" })
+    expect(yield* take).toBe(false)
+    expect(existsSync(folder)).toBe(true)
+    yield* store.transaction((tx) => tx.update("session", {}, { state: "ended" }))
+    expect(yield* take).toBe(true)
+    expect(existsSync(folder)).toBe(false)
+  }).pipe(Effect.provide(Layer.mergeAll(layerFiles, layerGit, layerStore, layerRecords()))))
+
+  it.live("keeps a batch copy on a store error and removes it only after the batch ends", () => Effect.gen(function*() {
+    const root = yield* (yield* Files).temporaryFolder("prepared-")
+    const project = join(root, "project")
+    const store = yield* Store
+    const id = BatchId.make("b-0001")
+    const path = dirname(put(join(project, ".mstack", "prepared", "b".repeat(64) + ".batch." + id, "made"), old))
+    const down = new Unavailable({ needs: "store", says: "offline" })
+    const [left] = yield* oldPrepared(project, agesAt(Date.now(), 90)).pipe(
+      Effect.provideService(Store, { ...store, row: () => Effect.fail(down) }), Effect.provide(placeIn(root))
+    )
+    expect(left).toMatchObject({ path, why_left: down.message })
+    yield* store.transaction((tx) => tx.insert("batch", {
+      id, state: "one_by_one", at: old, base_commit: Commit.make("1".repeat(40)), tip_commit: null, tip_tree: null
+    }))
+    const finish = finishPrepared([], [id]).pipe(Effect.provide(placeIn(root)))
+    yield* finish
+    expect(existsSync(path)).toBe(true)
+    yield* store.transaction((tx) => tx.update("batch", { id }, { state: "failed" }))
+    yield* finish
+    expect(existsSync(path)).toBe(false)
+  }).pipe(Effect.provide(Layer.mergeAll(layerFiles, layerGit, layerStore, layerRecords()))))
+
   shopTest("takes away the logs, the conversations and the texts that are old, and leaves what somebody uses", Effect.gen(function*() {
     const { project } = yield* Shop
     const store = yield* Store

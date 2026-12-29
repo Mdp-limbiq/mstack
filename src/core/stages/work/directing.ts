@@ -24,7 +24,7 @@ import type { ChangeNow } from "../../services/stages.ts"
 import { Store } from "../../services/store.ts"
 import type { KeptText, ProjectWrites } from "../../services/store.ts"
 import { endsIt, roundsWith } from "../facts/directed.ts"
-import { verdictOf } from "../facts/last.ts"
+import { approvalOf, verdictOf } from "../facts/last.ts"
 import { reviewDuty } from "../facts/round.ts"
 import { rulingIds, rulingSubject } from "../facts/resolution.ts"
 import { holdChange, keepAnswer } from "./caller.ts"
@@ -153,7 +153,7 @@ const say = Effect.fnUntraced(function*(tx: ProjectWrites, now: ChangeNow, { by,
     if (ids === undefined) return yield* refuse("nothing-to-direct", `the direction does not bind the unresolved findings of ${change}`, `Start with \`${rulingSubject(change, last, verdict)}\`, then give one \`finding-id: direction\` line per unresolved finding`)
   }
   const write = Effect.gen(function*() {
-    if (stage === "queued" && last !== undefined) {
+    if (last !== undefined && (stage === "queued" || (facts.architectureDue?.length && approvalOf(facts) !== undefined))) {
       // Once publication starts git may already have moved the base. Earlier batches recheck the row before publishing.
       for (const member of facts.batches.filter(({ result }) => result === "waiting")) {
         if (yield* tx.row("intent", { kind: "publish", subject: member.batch, done_at: null })) {

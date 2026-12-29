@@ -13,13 +13,12 @@ import { Stages } from "../services/stages.ts"
 import { fact, written } from "./known.ts"
 import type { Known } from "./known.ts"
 import { nowOf } from "./now.ts"
+import { ownerSlots } from "./owner-slots.ts"
 import { sinceOf } from "./since.ts"
 import type { Slots } from "./template.ts"
 import { code, cut, inline, listed } from "./words.ts"
 
 // The slots of the general CTO and of the CTO of a line.
-
-const languages = new Intl.DisplayNames(["en"], { type: "language" })
 
 const isAddress = Schema.is(Address)
 const isChange = Schema.is(ChangeName)
@@ -89,7 +88,7 @@ export const generalSlots = Effect.fnUntraced(function*(known: Known) {
     "project.environments": known.slots["project.environments"],
     "level.means": known.slots["level.means"],
     "project.instructions": yield* known.instructions,
-    "owner.language": fact(languages.of(project.owner_language) ?? project.owner_language, projectPath),
+    ...yield* ownerSlots(known),
     lines: fact(inline(productLines(project)), projectPath),
     "product.sheet": yield* sheetSlot(known),
     milestones: (milestones?.value.header.milestones ?? []).length === 0 ? undefined : fact((most) => `${listed(planned(most)).join("; ")}.`, "milestones.yaml"),
@@ -115,6 +114,7 @@ export const lineSlots = Effect.fnUntraced(function*(known: Known, line: Line) {
     "project.level": known.slots["project.level"],
     "level.means": known.slots["level.means"],
     "project.instructions": yield* known.instructions,
+    ...yield* ownerSlots(known),
     line: fact(line, projectPath),
     "milestone.title": active === undefined ? undefined : written(active.title, "milestones.yaml", { at: known.recordAt("milestones.yaml"), most: 40 }),
     since: yield* sinceOf(known),

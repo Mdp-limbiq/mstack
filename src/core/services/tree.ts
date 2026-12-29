@@ -2,12 +2,18 @@ import { Context } from "effect"
 import type { Effect } from "effect"
 import type { Unavailable } from "../schema/errors.ts"
 import type { Commit, Suite, TreeKey } from "../schema/ids.ts"
+import type { MstackYaml } from "../schema/records/mstack-yaml.ts"
 import type { CheckResultRow } from "../schema/tables/index.ts"
 import type { RecordsError } from "./records.ts"
 
 export type TreeError = RecordsError | Unavailable
 
 // ---------------------------------------------------------------- trees and the base
+
+export interface CheckYaml {
+  readonly source: "base" | "first" | "own"
+  readonly yaml: MstackYaml
+}
 
 export type MergeWithBase =
   | { readonly _tag: "Clean"; readonly base: Commit; readonly tree: Commit }
@@ -32,7 +38,7 @@ export class Tree extends Context.Service<Tree, {
   /** Files that two commits change in the same lines. */
   readonly meet: (a: Commit, b: Commit) => Effect.Effect<ReadonlyArray<string>, TreeError>
   /** What a check result belongs to. */
-  readonly key: (tree: Commit, suite: Suite) => Effect.Effect<TreeKey, TreeError>
+  readonly key: (tree: Commit, suite: Suite, selected?: CheckYaml) => Effect.Effect<TreeKey, TreeError>
   /** Moves the base only from the commit that is expected. Runs `beforeAdvance` just before Git writes. */
   readonly publish: (from: Commit, to: Commit, beforeAdvance?: Effect.Effect<void, TreeError>) => Effect.Effect<Published, TreeError>
   /** Recovers a cut `publish`. An ancestor of the base is already published and does not need `beforeAdvance`. */
@@ -53,6 +59,10 @@ export interface CheckOrder {
   readonly asked_by: string
   /** Its tree already has the base in it, as the one of a batch. The full checks then do not merge it. */
   readonly merged?: boolean
+  /** Each reviewed commit must qualify for the first checks, even when the combined diff is smaller. */
+  readonly members?: ReadonlyArray<Commit>
+  /** A trial of the commit's commands, never a result for a submission or the queue. */
+  readonly own?: boolean
 }
 
 export type Checked =

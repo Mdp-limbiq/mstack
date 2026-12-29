@@ -94,4 +94,8 @@ export const projectVersions: ReadonlyArray<Migration> = [
     })
   }
 ]
-export const machineVersions: ReadonlyArray<Migration> = [start(machineTables)]
+const { account_low, ...firstMachineTables } = machineTables
+export const machineVersions: ReadonlyArray<Migration> = [
+  start(firstMachineTables),
+  { name: "low account notices", up: statements(account_low.sql) }
+]

@@ -89,14 +89,47 @@ const note = (id: DatedId, from: Sender, to: Address, holder: Address, state: "d
     : { kind: "reply", from, ...route, body: { text } }
 }
 
-const close = <S extends "done" | "dropped">(state: S) => Effect.fnUntraced(function*({ id, text }: InputOf<typeof pending.forms.done.input>, call: Call) {
-  const from = yield* sender(call)
+/** A final newline from the shell is not a second line. */
+const oneLine = Effect.fnUntraced(function*(text: string, satisfy: string) {
   yield* check(text)
   const line = asWritten(text)
-  if (/[\r\n]/.test(line)) return yield* refuse("one-line", "There is more than one line", "Say what you did or why you dropped it in one line")
+  if (/[\r\n]/.test(line)) return yield* refuse("one-line", "There is more than one line", satisfy)
+  return line
+})
+
+/** Each try must see the revision it is about to change. */
+const findPending = Effect.fnUntraced(function*(id: DatedId) {
+  const found = yield* (yield* Records).find("pending", id)
+  if (found === undefined) return yield* refuse("no-such-pending", `There is no pending ${id}`, "Copy its id from `pending list`")
+  return found
+})
+
+/** At the new hour the record's new revision gives the holder fresh attempts. */
+const later = Effect.fnUntraced(function*({ id, by, text }: InputOf<typeof pending.forms.later.input>, call: Call) {
+  const from = yield* sender(call)
+  const line = text === undefined ? undefined : yield* oneLine(text, "Say what it waits for in one line")
   const judge = Effect.gen(function*() {
-    const found = yield* (yield* Records).find("pending", id)
-    if (found === undefined) return yield* refuse("no-such-pending", `There is no pending ${id}`, "Copy its id from `pending list`")
+    const found = yield* findPending(id)
+    const { header } = found.value
+    if ((yield* stateOf(header)) !== "open") return yield* closed(id)
+    if (from !== header.holder && from !== header.given_by) {
+      return yield* refuse("not-your-pending", `Only the holder or giver can put off ${id}`, `Ask ${header.holder} to put it off`)
+    }
+    const at = yield* nowTime
+    if (Date.parse(by) <= Date.parse(at)) return yield* new Misused({ says: "Give a future UTC time with `--by`" })
+    const body = line === undefined ? found.value : parseBody(`${textOf(found.value)}\n\n${at} ${from}: ${line}`)
+    const value = { ...body, header: { ...header, by } }
+    yield* checked(value, undefined)
+    return toDo({ by: from, says: `Put off ${id} until ${by}`, records: [{ kind: "pending", id, rev: header.rev, value }] })
+  })
+  return yield* carryOut(call, { kind: "answer", subject: subjectOf(id) }, judge, Effect.succeed({ id, state: "open" as const, by }))
+})
+
+const close = <S extends "done" | "dropped">(state: S) => Effect.fnUntraced(function*({ id, text }: InputOf<typeof pending.forms.done.input>, call: Call) {
+  const from = yield* sender(call)
+  const line = yield* oneLine(text, "Say what you did or why you dropped it in one line")
+  const judge = Effect.gen(function*() {
+    const found = yield* findPending(id)
     const { header } = found.value
     // The sweep may have withdrawn the work between the holder doing it and recording what it did.
     const withdrawn = state === "done" && header.state === "dropped" && header.closed?.by === "supervisor" &&
@@ -123,6 +156,7 @@ const close = <S extends "done" | "dropped">(state: S) => Effect.fnUntraced(func
 
 export default program(pending, {
   give: { run: give, print: ({ id }) => id },
+  later: { run: later },
   done: { run: close("done") },
   drop: { run: close("dropped") },
   list: {

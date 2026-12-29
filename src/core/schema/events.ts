@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Address, Sender } from "./address.ts"
 import { DutyId, WaitsFor } from "./duties.ts"
-import { AccountId, Amount, BatchId, ChangeName, Commit, Count, DatedId, Effort, ItemId, Positive, ProviderId, Role, Sha256, Suite, TeamRole, Text, TreeKey, Uuid } from "./ids.ts"
+import { AccountId, Amount, BatchId, ChangeName, Commit, Count, DatedId, Effort, ItemId, Percent, PoolId, Positive, ProviderId, Role, Sha256, Suite, TeamRole, Text, Time, TreeKey, Uuid } from "./ids.ts"
 import { messageKindNames } from "./messages.ts"
 import type { MessageKind } from "./messages.ts"
 import { ServeSide } from "./tables/serve.ts"
@@ -45,7 +45,8 @@ export const eventData = {
   "batch.built": Schema.Struct({ batch: BatchId, changes: Schema.Array(ChangeName) }),
   "batch.published": Schema.Struct({ batch: BatchId, from: Commit, to: Commit, items: Schema.Array(ItemId) }),
   "batch.failed": Schema.Struct({ batch: BatchId, changes: Schema.Array(ChangeName) }),
-  "account.used": Schema.Struct({ provider: ProviderId, account: AccountId, before: Schema.NullOr(AccountId), words: Schema.NullOr(Text) }),
+  "account.used": Schema.Struct({ provider: ProviderId, account: AccountId, before: Schema.NullOr(AccountId), words: Schema.NullOr(Text), pool: Schema.optionalKey(PoolId) }),
+  "account.low": Schema.Struct({ account: AccountId, window: Text, left_percent: Percent, resets_at: Schema.NullOr(Time) }),
   "account.spent": Schema.Struct({ account: AccountId, code: Schema.NullOr(Text) }),
   "account.open": Schema.Struct({ account: AccountId }),
   "service.started": Schema.Struct({ name: Text }),

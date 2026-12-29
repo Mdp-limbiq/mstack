@@ -1,5 +1,7 @@
 import { Effect } from "effect"
 import { Unavailable } from "../../schema/errors.ts"
+import { uuidV5 } from "../../schema/hash.ts"
+import { Uuid } from "../../schema/ids.ts"
 import type { Suite } from "../../schema/ids.ts"
 import type { ChangeFacts } from "../../services/stages.ts"
 import type { NewMessage } from "../../services/store.ts"
@@ -10,6 +12,10 @@ import { gitNames, lastLines } from "./checks.ts"
 import { fit } from "./fit.ts"
 import { metBy } from "./met-by.ts"
 import { copyTo, ctoOf } from "./who.ts"
+
+/** The same submission can still be waiting when the supervisor starts again. */
+export const architectureNoticeId = ({ change, last }: ChangeFacts) =>
+  uuidV5(Uuid.make("21e4b83a-e1ce-46be-8b15-cab939c3d2a2"), `${change.name}/${last!.number}`)
 
 /** The merge queue gave a change back: it meets the base, or it failed alone. */
 export const givenBack = Effect.fnUntraced(function*(facts: ChangeFacts) {

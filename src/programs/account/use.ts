@@ -11,7 +11,8 @@ import { table } from "./table.ts"
 
 const changeOf = (one: Used) => {
   if (!("from" in one)) return []
-  return [one.from === one.to ? `${one.provider}: it was ${one.to} already, and nothing moved` : `${one.provider}: ${one.from} -> ${one.to}`]
+  const scope = one.pool === undefined ? one.provider : `${one.provider} (pool ${one.pool})`
+  return [one.from === one.to ? `${scope}: it was ${one.to} already, and nothing moved` : `${scope}: ${one.from} -> ${one.to}`]
 }
 
 const ofProject = (its: ReadonlyArray<Used>) => {
@@ -20,7 +21,7 @@ const ofProject = (its: ReadonlyArray<Used>) => {
     return addresses.length === 0 ? [] : [`${when.padEnd("at turn end".length)}  ${addresses.join(", ")}`]
   }
   return [
-    ...table(its.flatMap((one) => "identity" in one ? [[one.provider, one.account, one.identity, one.since === null ? "" : `since ${one.since.slice(0, 10)}`]] : [])),
+    ...table(its.flatMap((one) => "identity" in one ? [[one.provider, one.account, one.identity, one.since === null ? "" : `since ${one.since.slice(0, 10)}`, one.pool === undefined ? "" : `pool ${one.pool}`]] : [])),
     ...its.flatMap(changeOf),
     ...moving("now"),
     ...moving("at turn end"),
@@ -36,11 +37,11 @@ const printed = (rows: ReadonlyArray<Used>) => {
 
 export default program(accountUse, {
   only: {
-    run: ({ account, all = false, provider, words }, call) =>
+    run: ({ account, all = false, provider, pool, several = false, words }, call) =>
       Stream.unwrap(Effect.map(
         provider === undefined || account === undefined
           ? accountsNow(all)
-          : Effect.andThen(onlyTheOwner(call.caller, words), useAccount({ provider, account, all, words }, call)),
+          : Effect.andThen(onlyTheOwner(call.caller, words), useAccount({ provider, account, all, pool, several, words }, call)),
         Stream.fromIterable
       )),
     printAll: printed

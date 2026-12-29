@@ -541,6 +541,17 @@ describe("records", () => {
     expect(broken("architecture", `${header("architecture", { origin: "v1" }).split("## Problem")[0]}As it was.\n`)).toEqual([])
   })
 
+  it("accepts an explicit null when the owner gave no rotation date, with or without how", () => {
+    expect(broken("credentials", inventory({ rotation: { due: null } }))).toEqual([])
+    expect(broken("credentials", inventory({ rotation: { due: null, how: "by hand" } }))).toEqual([])
+  })
+
+  it("one that expires by itself answers with that alone, as before, also beside a date", () => {
+    expect(broken("credentials", inventory({ rotation: { due: null, expires: "Never" } }))).toEqual(["credential-dates"])
+    expect(broken("credentials", inventory({ rotation: { due: "2027-01-01", expires: "with each job" } }))).toEqual([])
+    expect(broken("credentials", inventory({ rotation: { due: null, expires: "with each job" } }))).toEqual([])
+  })
+
   it("keeps in the inventory what is of a person, of mstack, of a provider and of the job that measures", () => {
     const own = { ...live, name: "owner", what: "owner-account", created_by: "owner", lives_in: "His password manager", rotation: undefined, logged_in: undefined }
     const git = { ...live, name: "git-host", what: "git-host", environment: "none", created_by: "mstack", lives_in: "~/.mstack/keys/git-facturas" }
@@ -714,6 +725,19 @@ merge: { push: none }
     expect(check("mstack", mstack)).toEqual([])
     expect(check("accounts", accounts)).toEqual([])
     expect(check("projects", edited(`format: "2.0"\n`, { projects: [entry] }))).toEqual([])
+  })
+
+  it("pool choices stay with their provider and a lift needs a known provider, words and a day", () => {
+    const file = (id: string, provider: string, lift: object) => edited(accounts, {
+      by_pool: { facturas: { main: id } }, several: { [provider]: lift }
+    })
+    const lift = { words: "Usa varias", day: today }
+    expect(check("accounts", file("plan-1", "some-plan", lift))).toEqual([])
+    expect(check("accounts", file("key-1", "some-plan", lift))).toEqual(["account-known"])
+    expect(check("accounts", file("plan-1", "unknown", lift))).toEqual(["account-known"])
+    for (const bad of [{ ...lift, words: "  " }, { words: "Usa varias" }]) {
+      expect(Result.isFailure(readYamlFile(yamlFiles.accounts, file("plan-1", "some-plan", bad)))).toBe(true)
+    }
   })
 
   it.each(fileCases)("%s refuses a file %s", (id, name, text) => {

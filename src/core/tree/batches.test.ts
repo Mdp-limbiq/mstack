@@ -2,6 +2,9 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
 import { readdirSync } from "node:fs"
 import { join } from "node:path"
+import { defaultMstackYaml } from "../../../test/support/world.ts"
+import { noChecks } from "../records/new-project/product-file.ts"
+import { printYaml } from "../schema/codec.ts"
 import abandon from "../../programs/abandon.ts"
 import merge from "../../programs/merge.ts"
 import { BatchId, ChangeName, Commit, Positive } from "../schema/ids.ts"
@@ -68,6 +71,26 @@ const settledAll = Effect.gen(function*() {
 })
 
 describe("the changes of the queue go in together", () => {
+  shopTest("a failing first check keeps even a reviewed change out of the base", shopOf(1, {
+    noQuick: true, mstackYaml: { checks: { full: noChecks, timeout_minutes: 5 } }
+  }), Effect.gen(function*() {
+    const yaml = printYaml({ ...defaultMstackYaml, checks: { full: "echo candidate; exit 7", timeout_minutes: 1 } })
+    yield* approved("first", { "mstack.yaml": yaml })
+    expect(moved(yield* run)).toEqual(["first failed"])
+    expect(yield* base).toBe((yield* Shop).base)
+    expect(yield* (yield* Store).rows("check_result")).toMatchObject([{ exit_code: 7 }, { exit_code: 7 }])
+  }))
+
+  shopTest("a mixed batch cannot use the first checks until the yaml change goes alone", shopOf(2, {
+    noQuick: true, mstackYaml: { checks: { full: noChecks, timeout_minutes: 5 } }
+  }), Effect.gen(function*() {
+    yield* approved("first", { "src/other.txt": "other" })
+    yield* approved("second", { "mstack.yaml": printYaml(defaultMstackYaml) })
+    expect(moved(yield* run)).toEqual(["first failed", "second merged"])
+    expect(yield* inBase("src/other.txt")).toBeUndefined()
+    expect(yield* inBase("mstack.yaml")).toBe(printYaml(defaultMstackYaml))
+  }))
+
   shopTest("up to eight with one run of the checks, and the ninth in the next batch", shopOf(9, {
     recordFiles: {
       "backlog/WEB-020.md": itemRecord("WEB-020", { after: ["WEB-002"] }),
@@ -373,12 +396,37 @@ describe("what `prepare` makes for a batch", () => {
   const prepare = `echo ran >> ${root}/prepares; mkdir -p made; cat lock other > made/both`
   const options = {
     files: { lock: "1", other: "1" },
-    mstackYaml: { prepare, prepare_inputs: ["lock", "other"], checks: { quick: "true", full: `echo full >> ${root}/runs; cat made/both`, timeout_minutes: 5 } }
+    mstackYaml: { prepare, prepare_inputs: ["lock", "other"], checks: { quick: "true", full: `echo full >> ${root}/runs; ls "$(git remote get-url origin)/.mstack/prepared" > ${root}/during; cat made/both`, timeout_minutes: 5 } }
   }
   const prepares = Effect.gen(function*() {
     return ((yield* (yield* Files).readIfThere(join((yield* Shop).root, "prepares"))) ?? "").split("\n").length - 1
   })
   const fullChecks = (commit: Commit) => Effect.flatMap(Checks, (its) => its.run({ commit, suite: "full", asked_by: "supervisor" }))
+
+  shopTest("shares a merged change's prepared copy immediately and discards duplicates", shopOf(1, options), Effect.gen(function*() {
+    const files = yield* Files
+    const { commit } = yield* approved("first", { lock: "2" })
+    const folder = join((yield* Shop).project, ".mstack", "prepared")
+    yield* fullChecks(commit)
+    const [mine] = yield* files.list(folder)
+    expect(mine).toMatch(/^[0-9a-f]{64}\.first$/)
+    const other = "a".repeat(64)
+    yield* files.write(join(folder, other, "kept"), "original")
+    yield* files.write(join(folder, other + ".first", "kept"), "duplicate")
+    expect(moved(yield* run)).toEqual(["first merged"])
+    expect(yield* files.list(folder)).toEqual([mine!.slice(0, 64), other].sort())
+    expect(yield* files.read(join(folder, other, "kept"))).toBe("original")
+    expect(yield* files.read(join(folder, mine!.slice(0, 64), "made/both"))).toBe("21")
+  }))
+
+  shopTest("removes only the abandoned change's prepared copies", shopOf(2, options), Effect.gen(function*() {
+    const folder = join((yield* Shop).project, ".mstack", "prepared")
+    for (const name of ["first", "second"] as const) yield* fullChecks((yield* approved(name, { lock: name })).commit)
+    const before = readdirSync(folder)
+    expect(before).toHaveLength(2)
+    expect(yield* callProgram(abandon, generalCto, { change: "first", reason: "Otro camino" })).toMatchObject({ code: 0 })
+    expect(readdirSync(folder)).toEqual([before.find((name) => name.endsWith(".second"))])
+  }))
 
   shopTest("is what its one change with new inputs had made", shopOf(3, options), Effect.gen(function*() {
     const { commit } = yield* approved("first", { lock: "2" })
@@ -395,7 +443,9 @@ describe("what `prepare` makes for a batch", () => {
     yield* approved("first", { lock: "2" })
     yield* approved("second", { other: "2" })
     expect(moved(yield* run)).toEqual(["first merged", "second merged"])
-    expect(yield* prepared).toMatchObject([expect.stringMatching(/^[0-9a-f]{64}\.batch\.b-0001$/)])
+    const during = (yield* (yield* Files).read(join((yield* Shop).root, "during"))).trim()
+    expect(during).toMatch(/^[0-9a-f]{64}\.batch\.b-0001$/)
+    expect(yield* prepared).toEqual([during.slice(0, 64)])
     yield* approved("third")
     expect(moved(yield* run)).toEqual(["third merged"])
     expect(yield* prepares).toBe(1)

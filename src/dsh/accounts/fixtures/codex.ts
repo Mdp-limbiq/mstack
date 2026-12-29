@@ -11,11 +11,16 @@ export interface CodexSays {
 }
 
 const program = `#!/usr/bin/env node
-const { appendFileSync, readFileSync } = require("node:fs")
+const { appendFileSync, copyFileSync, readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const home = process.env.CODEX_HOME
 const note = (what) => appendFileSync(join(home, "asked.jsonl"), JSON.stringify(what) + "\\n")
 note({ args: process.argv.slice(2), env: Object.keys(process.env) })
+if (process.argv[2] === "login") {
+  const from = join(__dirname, "..", "home")
+  if (from !== home) copyFileSync(join(from, "says.json"), join(home, "says.json"))
+  process.exit(0)
+}
 const says = JSON.parse(readFileSync(join(home, "says.json"), "utf8"))
 process.stdout.write(JSON.stringify({ method: "account/updated", params: { authMode: "chatgpt" } }) + "\\nnot json\\n")
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
@@ -59,7 +64,7 @@ export const makeCodex = Effect.fnUntraced(function*(first: CodexSays | { readon
   const files = yield* Files
   const root = yield* Effect.orDie(files.temporaryFolder("a codex "))
   const folder = join(root, "home")
-  const says = (what: object) => Effect.orDie(files.write(join(folder, "says.json"), JSON.stringify(what)))
+  const says = (what: object, where = folder) => Effect.orDie(files.write(join(where, "says.json"), JSON.stringify(what)))
   yield* says(first)
   yield* Effect.orDie(files.write(join(root, "bin", "codex"), program, 0o755))
   yield* Effect.acquireRelease(
@@ -70,11 +75,7 @@ export const makeCodex = Effect.fnUntraced(function*(first: CodexSays | { readon
     }),
     (before) => Effect.sync(() => void (process.env["PATH"] = before))
   )
-  return {
-    folder,
-    path: join(root, "bin"),
-    says,
-    asked: Effect.map(Effect.orDie(files.readIfThere(join(folder, "asked.jsonl"))), (text) =>
-      (text ?? "").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as { readonly method?: string; readonly args?: ReadonlyArray<string>; readonly env?: ReadonlyArray<string> }))
-  }
+  const askedIn = (where: string) => Effect.map(Effect.orDie(files.readIfThere(join(where, "asked.jsonl"))), (text) =>
+    (text ?? "").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as { readonly method?: string; readonly args?: ReadonlyArray<string>; readonly env?: ReadonlyArray<string> }))
+  return { folder, path: join(root, "bin"), says, asked: askedIn(folder), askedIn }
 })

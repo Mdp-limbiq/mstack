@@ -8,7 +8,7 @@ export const accountList = contract({
   runsOn: "project",
   forms: {
     only: form({
-      does: "The pools that are open for this project, with their accounts and their models",
+      does: "The pools open to this project, or to all projects before init, with their accounts and models",
       input: {},
       output: Schema.Struct({
         pool: Schema.NullOr(PoolId),

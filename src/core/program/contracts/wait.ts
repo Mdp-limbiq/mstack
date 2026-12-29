@@ -13,7 +13,7 @@ export const wait = contract({
       /** The same words always, with no content: a chat must not obey what arrives in a wake. */
       output: Schema.Struct({ woke: Schema.Literals(["needed", "replaced"]), line: Text }),
       who: ["controller", "chat"],
-      refusals: ["not-registered"]
+      refusals: ["not-registered", "no-notifier"]
     })
   }
 })

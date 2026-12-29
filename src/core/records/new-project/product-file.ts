@@ -16,8 +16,8 @@ const installers = [
   ["bun.lock", "bun install --frozen-lockfile", "bun run"]
 ] as const
 
-/** A project with no checks can merge nothing, and the first one who tries reads why. */
-const noChecks = "echo 'mstack.yaml does not say yet how this project is checked: write it in checks.full' >&2; exit 1"
+/** Only a change that supplies the first checks can replace this marker on its own checks. */
+export const noChecks = "echo 'mstack.yaml does not say yet how this project is checked: write it in checks.full' >&2; exit 1"
 
 const fullScripts = ["check:full", "test:full", "check", "test"]
 const quickScripts = ["check:quick", "test:quick", "quick"]

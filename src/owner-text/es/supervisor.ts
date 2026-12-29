@@ -12,6 +12,10 @@ interface Tried {
   readonly crashes: number
 }
 
+/** Los nombres de los roles vienen en singular. */
+const usersOf = (roles: ReadonlyArray<string>) =>
+  `la ${roles.length === 1 ? "usa" : "usan"} ${new Intl.ListFormat("es").format(roles.map((role) => `el ${role}`))}`
+
 const supervisor = {
   /** Algo que no se queda prendido. Se prueba otra vez solo. */
   serviceDown: ({ service, failures, window, pause }: {
@@ -84,6 +88,20 @@ const supervisor = {
       "Cualquier otro programa de tu usuario puede leerla ahí, también un agente, así que hay que darla por filtrada. " +
       `Cierra ese programa, saca ${variable} de donde se carga (por ejemplo ~/.zshrc o el archivo con el que lo abres) y cambia la clave en la página del proveedor. ` +
       "Si no sabes cómo, pregunta en el chat y no pegues la clave ahí."
+  }),
+
+  /** La cuota es de todos los proyectos que usan la cuenta en este computador. */
+  accountLow: ({ account, left, until, roles, others }: {
+    readonly account: string
+    readonly left: number
+    readonly until: string | undefined
+    readonly roles: ReadonlyArray<string>
+    readonly others: ReadonlyArray<{ readonly project: string; readonly roles: ReadonlyArray<string> }>
+  }) => ({
+    title: `En la cuenta «${account}» queda ${left.toLocaleString("es", { maximumFractionDigits: 2 })} % de la cuota`,
+    text: (until === undefined ? "" : `La cuota se renueva el ${until}. `) +
+      `En este proyecto ${usersOf(roles)}.` +
+      others.map(({ project, roles }) => ` En «${project}» ${usersOf(roles)}.`).join("")
   }),
 
   /** La cuenta de un proveedor se quedó sin cuota. `until` es una hora del dueño, o nada si nadie la dice. */

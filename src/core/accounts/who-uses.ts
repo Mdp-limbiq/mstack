@@ -6,6 +6,7 @@ import { accountOf } from "../records/opened.ts"
 import { parseAddress, roleOf } from "../schema/address.ts"
 import type { Address } from "../schema/address.ts"
 import { Unavailable } from "../schema/errors.ts"
+import type { PoolId } from "../schema/ids.ts"
 import type { Account, Provider } from "../schema/machine/index.ts"
 import { roleRow } from "../schema/records/index.ts"
 import type { Project } from "../schema/records/index.ts"
@@ -25,12 +26,14 @@ const withProvider = ({ providers }: Opened, account: Account | undefined): Its 
 
 /** The one of an address. A choice of the table changes the model and the effort, and never the pool. */
 export const accountAt = (opened: Opened, project: string, { header }: { readonly header: Project }, changes: ReadonlyMap<string, ChangeRow>) =>
-(address: Address): Its | undefined => {
+(address: Address): (Its & { readonly pool: PoolId }) | undefined => {
   const parts = parseAddress(address)
   const change = "change" in parts ? changes.get(parts.change) : undefined
   const role = roleOf(address)
   const row = role === "controller" ? undefined : roleRow(header, role, "line" in parts ? parts.line : change?.line)
-  return row === undefined ? undefined : withProvider(opened, accountOf(opened, project, row.pool))
+  if (row === undefined) return undefined
+  const its = withProvider(opened, accountOf(opened, project, row.pool))
+  return its === undefined ? undefined : { ...its, pool: row.pool }
 }
 
 /** Whoever asks which account a role has is in a project. */
@@ -46,10 +49,13 @@ export const readAccountAt = Effect.gen(function*() {
   return accountAt(yield* readOpened, name, value, changes)
 })
 
-/** The ones that the table names, once each, in its order. */
-export const accountsOfTable = (opened: Opened, project: string, { roles }: Project): ReadonlyArray<Its> => {
-  const all = Object.values(roles).flatMap(({ pool }) => withProvider(opened, accountOf(opened, project, pool)) ?? [])
-  return all.filter(({ account }, at) => all.findIndex((one) => one.account.id === account.id) === at)
+/** The ones that the table names, once each, with their roles in table order. */
+export const accountsOfTable = (opened: Opened, project: string, { roles }: Project) => {
+  const all = Map.groupBy(Object.entries(roles), ([, { pool }]) => accountOf(opened, project, pool))
+  return [...all].flatMap(([account, rows]) => {
+    const its = withProvider(opened, account)
+    return its === undefined ? [] : [{ ...its, roles: rows.map(([role]) => role) }]
+  })
 }
 
 export const readAccountsOfTable = Effect.gen(function*() {

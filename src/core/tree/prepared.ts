@@ -1,12 +1,18 @@
-import { Effect } from "effect"
+import { Effect, Schedule } from "effect"
 import { randomUUID } from "node:crypto"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
+import { Place } from "../program/place.ts"
 import { Unavailable } from "../schema/errors.ts"
 import { canonical, sha256 } from "../schema/hash.ts"
+import type { BatchId, ChangeName } from "../schema/ids.ts"
 import type { MstackYaml } from "../schema/records/mstack-yaml.ts"
-import type { FileFailed, Files } from "../services/platform.ts"
+import { Files } from "../services/platform.ts"
+import type { FileFailed } from "../services/platform.ts"
+import { Store } from "../services/store.ts"
+import type { ProjectStore } from "../services/store.ts"
 import { settingsOf } from "../settings.ts"
 import { additions } from "./folder.ts"
+import type { Where } from "./folder.ts"
 import { makeRunFolder, runIn } from "./run-folder.ts"
 import type { Port, Target, Tools } from "./run-folder.ts"
 import { tailOf } from "./tail.ts"
@@ -31,17 +37,64 @@ const ownerOf = Effect.fnUntraced(function*({ files, store }: Tools, folder: str
   return `${ofBatch}${tip.batch}`
 })
 
-const isMerged = Effect.fnUntraced(function*({ store }: Tools, owner: string) {
-  const row = owner.startsWith(ofBatch)
-    ? yield* store.row("batch", { id: owner.slice(ofBatch.length) as never })
-    : yield* store.row("change", { name: owner as never })
-  return row?.state === "merged"
+export const preparedLease = (path: string) => `prepared/${basename(path)}`
+
+/** A clone may be made before there is a starting session. Its source must stay put until the copy ends. */
+export const holdPrepared = (store: ProjectStore, path: string) => store.lease(preparedLease(path), "1 minute")
+
+/** Neither the check nor the session row says which inputs it is about to copy. */
+export const preparing = (store: ProjectStore) => Effect.gen(function*() {
+  return (yield* store.row("check_result", { state: "running" })) !== undefined ||
+    (yield* store.row("session", { state: "starting" })) !== undefined
 })
+
+/** Only names that prepareFor makes. An unsubmitted commit can itself be the suffix. */
+export const preparedName = /^([0-9a-f]{64})(?:\.([a-z0-9]+(?:-[a-z0-9]+)*|batch\.b-\d{4,}))?$/
+
+export const preparedState = Effect.fnUntraced(function*(store: ProjectStore, owner: string) {
+  const row = owner.startsWith(ofBatch)
+    ? yield* store.row("batch", { id: owner.slice(ofBatch.length) as BatchId })
+    : yield* store.row("change", { name: owner as ChangeName })
+  return row?.state
+})
+
+/** The transaction that ended these owners has committed. Anything busy or unreadable stays for cleanup. */
+export const finishPrepared = Effect.fnUntraced(function*(changes: ReadonlyArray<ChangeName>, batches: ReadonlyArray<BatchId> = []) {
+  const owners = new Set<string>([...changes, ...batches.map((id) => ofBatch + id)])
+  if (owners.size === 0) return
+  const files = yield* Files
+  const store = yield* Store
+  const at = join((yield* (yield* Place).project).path, ".mstack", "prepared")
+  if ((yield* files.info(at))?.kind !== "folder") return
+  for (const name of yield* files.list(at)) {
+    const [, hash, owner] = preparedName.exec(name) ?? []
+    if (!hash || !owner || !owners.has(owner)) continue
+    const path = join(at, name)
+    yield* Effect.scoped(Effect.gen(function*() {
+      yield* holdPrepared(store, path)
+      if ((yield* files.info(path))?.kind !== "folder") return
+      const state = yield* preparedState(store, owner)
+      if (yield* preparing(store)) return yield* Effect.logWarning(`prepared copy ${path} stays while a check runs or a session starts`)
+      if (state === "merged") {
+        const shared = join(at, hash)
+        const there = yield* files.info(shared)
+        if (there === undefined) return yield* files.rename(path, shared)
+        if (there.kind !== "folder") return yield* Effect.logWarning(`prepared copy ${path} stays: ${shared} is not a folder`)
+      } else if (state !== "abandoned" && state !== "failed") return
+      yield* files.remove(path)
+    })).pipe(Effect.catch((error) => Effect.logWarning(`prepared copy ${path} stays: ${error.message}`)))
+  }
+}, Effect.catch((error) => Effect.logWarning(`prepared copies stay: ${error.message}`)))
+
+/** Cleanup and prepare must agree on the inputs of the base, including the versions recorded by setup. */
+export const preparedHash = ({ git, project }: Pick<Where, "git" | "project">, { prepare, prepare_inputs = [] }: MstackYaml, versions: unknown) =>
+  (treeish: string) => Effect.map(git.run(project, ["ls-tree", "-r", "-z", "--full-tree", treeish, "--", ...prepare_inputs]), (inputs) =>
+    sha256(canonical({ prepare, inputs, versions })))
 
 /** Of the inputs that only one open change has, the folder is only of that change: `<hash>.<change>`. */
 const folderOf = Effect.fnUntraced(function*(
   tools: Tools,
-  { prepare, prepare_inputs = [] }: MstackYaml,
+  yaml: MstackYaml,
   { base, commit, tree, versions }: {
     readonly base: string
     /** The one of the change, or the last link of a batch. */
@@ -50,19 +103,21 @@ const folderOf = Effect.fnUntraced(function*(
     readonly versions: unknown
   }
 ) {
-  const { files, git, project } = tools
+  const { files, store, project } = tools
   const at = join(project, ".mstack", "prepared")
-  const hashOf = (treeish: string) =>
-    Effect.map(git.run(project, ["ls-tree", "-r", "-z", "--full-tree", treeish, "--", ...prepare_inputs]), (inputs) =>
-      sha256(canonical({ prepare, inputs, versions })))
+  const hashOf = preparedHash(tools, yaml, versions)
   const [mine, shared] = yield* Effect.all([hashOf(tree), hashOf(base)])
   if (mine !== shared) return join(at, `${mine}.${yield* ownerOf(tools, join(at, mine), commit)}`)
   const folder = join(at, shared)
   if ((yield* files.info(folder)) !== undefined || (yield* files.info(at)) === undefined) return folder
   // The change that brought these inputs is merged, so what it made is for everybody
   for (const name of (yield* files.list(at)).filter((one) => one.startsWith(`${shared}.`))) {
-    if (!(yield* isMerged(tools, name.slice(shared.length + 1)))) continue
-    yield* files.rename(join(at, name), folder).pipe(Effect.catchTag("FileFailed", () => Effect.void))
+    const path = join(at, name)
+    if (!preparedName.test(name) || (yield* files.info(path))?.kind !== "folder") continue
+    if ((yield* preparedState(store, name.slice(shared.length + 1))) !== "merged") continue
+    yield* Effect.scoped(Effect.andThen(holdPrepared(store, path), files.rename(path, folder))).pipe(
+      Effect.catchTags({ FileFailed: () => Effect.void, LeaseTaken: () => Effect.void })
+    )
     break
   }
   return folder
@@ -116,7 +171,7 @@ export const prepareFor = Effect.fnUntraced(function*<E, R>(
  * Puts a copy of what `prepare` made in a clone. What is there already stays, because git tracks it. All of it is copied
  * at once and then moved to its place, so a link goes as a link, whatever it names and wherever that is.
  */
-export const copyPrepared = (files: Files["Service"], from: string, clone: string): Effect.Effect<void, FileFailed> => {
+export const copyPrepared = (files: Files["Service"], from: string, clone: string) => {
   // In the same disk, and where git does not look at it
   const copy = join(clone, ".git", `prepared-${randomUUID()}`)
   const place = (source: string, target: string): Effect.Effect<void, FileFailed> =>
@@ -128,7 +183,13 @@ export const copyPrepared = (files: Files["Service"], from: string, clone: strin
         else if (taken.kind === "folder" && (yield* files.info(its))?.kind === "folder") yield* place(its, there)
       }
     })
-  return files.copyFolder(from, copy).pipe(
+  return Effect.scoped(Effect.gen(function*() {
+    yield* holdPrepared(yield* Store, from).pipe(
+      Effect.retry({ while: (error) => error._tag === "LeaseTaken", schedule: Schedule.spaced("100 millis") }),
+      Effect.catchTag("LeaseTaken", (error) => Effect.fail(new Unavailable({ needs: from, says: error.message })))
+    )
+    yield* files.copyFolder(from, copy)
+  })).pipe(
     Effect.andThen(place(copy, clone)),
     Effect.ensuring(Effect.ignore(files.remove(copy)))
   )

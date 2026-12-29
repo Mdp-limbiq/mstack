@@ -50,6 +50,7 @@ const progress = {
   sheet: "la ficha del producto",
   /** Una etapa que el PM ya probó, y que espera lo que diga el dueño. */
   trial: (title: string): string => `la prueba de «${title}»`,
+  tried: (title: string): string => `probar «${title}»`,
   /** Un trabajo que no viene de ningún pedido: poner al día los documentos. */
   withNoItem: "documentos del proyecto",
   neverStarted: "el equipo todavía no ha arrancado",

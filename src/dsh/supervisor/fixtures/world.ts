@@ -100,6 +100,7 @@ export const layerUnused = Layer.mergeAll(
 export const world = (options: Options) => {
   const asked: Array<string> = []
   const said: Array<string> = []
+  const info: Array<string> = []
   const open = new Set<string>()
   /** Where dsh has each message that it was given, for each session. A model hears all of them, unless a test says another thing. */
   const found = new Map<Uuid, Map<Uuid, WhereItIs>>()
@@ -152,7 +153,11 @@ export const world = (options: Options) => {
       create: (session, goal) => Effect.sync(() => void goals.set(session, goal)),
       clear: (session) => Effect.sync(() => void goals.delete(session))
     }),
-    Layer.succeed(Dsh, { logger: { error: (text: string) => said.push(text), warn: (text: string) => said.push(text) } } as unknown as Cordis),
+    Layer.succeed(Dsh, { logger: {
+      error: (text: string) => said.push(text),
+      warn: (text: string) => said.push(text),
+      info: (text: string) => info.push(text)
+    } } as unknown as Cordis),
     Layer.mock(Tree)({ base: Effect.succeed(commit) }),
     Layer.mock(Stages)({
       open: Effect.succeed([]),
@@ -220,6 +225,7 @@ export const world = (options: Options) => {
   return {
     asked,
     said,
+    info,
     found,
     fails,
     comesBack,

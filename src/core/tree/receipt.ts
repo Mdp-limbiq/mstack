@@ -11,6 +11,7 @@ import { Stages } from "../services/stages.ts"
 import { Store } from "../services/store.ts"
 import type { TreeError } from "../services/tree.ts"
 import type { Where } from "./folder.ts"
+import { finishPrepared } from "./prepared.ts"
 import { endTurn } from "./turns.ts"
 
 // What is left to write once the base moved: the records, the rows and the messages. Doing it again changes nothing.
@@ -146,6 +147,8 @@ export const finish = Effect.fnUntraced(function*(where: Where, intent: IntentRo
     const body: MessageBody<"change.merged"> = { commit: one.link, ready: its, overlaps }
     return { one, to: yield* stages.ctoOf(one), body }
   }))
+  const ended = [batch]
+  const changes = members.map(({ change }) => change)
   yield* store.transaction((tx) => {
     const rows = Effect.gen(function*() {
       for (const { change } of members) {
@@ -153,7 +156,7 @@ export const finish = Effect.fnUntraced(function*(where: Where, intent: IntentRo
         yield* tx.update("batch_member", { batch, change }, { result: "merged" })
       }
       yield* tx.update("batch", { id: batch }, { state: "merged" })
-      yield* endTurn(tx, members.map(({ change }) => change))
+      yield* endTurn(tx, changes, ended)
       yield* tx.event({ actor: "merge", kind: "batch.published", subject: batch, data: { batch, from, to, items } })
       if (intent !== undefined) yield* tx.settle(intent)
     })
@@ -163,6 +166,7 @@ export const finish = Effect.fnUntraced(function*(where: Where, intent: IntentRo
       yield* tx.send({ kind: "change.merged", from: "supervisor", to: cto, subject: one.change, change: one.change, body })
     }), { discard: true }))
   })
+  yield* finishPrepared(changes, ended)
 })
 
 /** Whether the folder of an address is of the change alone. A CTO or the documenter that wrote it goes on using theirs. */

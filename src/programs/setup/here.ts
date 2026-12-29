@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { Place } from "../../core/program/place.ts"
 import { Files, Processes } from "../../core/services/platform.ts"
 import type { RunOptions } from "../../core/services/platform.ts"
@@ -13,6 +13,11 @@ export const runHere = Effect.fnUntraced(function*(program: string, args: Readon
 })
 
 export const foldersOfPath = Effect.map(Place, ({ env }) => [...new Set((env["PATH"] ?? "").split(":").filter(isAbsolute))])
+
+export const inNpx = (path: string) => path.split("/").includes("_npx")
+
+/** npm and npx prepend these folders for a single call. */
+export const shellFolder = (folder: string) => !inNpx(folder) && !resolve(folder).endsWith("/node_modules/.bin")
 
 /** Where a program of the PATH is, or undefined. `folders`: of another PATH. */
 export const whichHere = Effect.fnUntraced(function*(name: string, folders?: ReadonlyArray<string>) {

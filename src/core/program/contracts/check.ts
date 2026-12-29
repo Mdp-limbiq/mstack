@@ -9,10 +9,11 @@ export const check = contract({
   runsOn: "project",
   forms: {
     only: form({
-      does: "Runs the project's checks on one commit. The same tree is never checked twice",
+      does: "Runs the project's checks on one commit. Reuses a pass on the same tree by default",
       input: {
         commit: argument.optional(Commit, "The commit. Without it, the last one of your change or of the base"),
         suite: option.text(Suite, "quick, or full. Without it, quick when the project has them", { value: "quick|full" }),
+        own: option.flag("Tries the checks in this commit's mstack.yaml. The result does not count for merge"),
         again: option.flag("Runs them also if this tree already passed"),
         detach: option.flag("Does not wait: the result comes as a message")
       },

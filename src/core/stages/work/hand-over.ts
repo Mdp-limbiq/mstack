@@ -17,6 +17,7 @@ import type { ChangeNow } from "../../services/stages.ts"
 import { Store } from "../../services/store.ts"
 import { Tree } from "../../services/tree.ts"
 import { Workspaces } from "../../services/workspaces.ts"
+import { checksFor } from "../../tree/check-yaml.ts"
 import { emptyCommit, endsIt } from "../facts/directed.ts"
 import { sentBackOf } from "../facts/last.ts"
 import { meetings } from "../facts/meetings.ts"
@@ -118,6 +119,14 @@ export interface HandedOver {
   readonly hasQuick: boolean
 }
 
+/** Submit and rebuild must ask for the same quick checks as the runner. */
+const quickKey = Effect.fnUntraced(function*(commit: Commit, tree: Commit, kept?: SubmissionRow) {
+  const { path: project } = yield* (yield* Place).project
+  const selected = yield* checksFor({ project, git: yield* Git, records: yield* Records }, commit)
+  if (kept !== undefined && selected.source === "base") return kept.quick_key
+  return selected.yaml.checks.quick === undefined ? null : yield* (yield* Tree).key(tree, "quick", selected)
+})
+
 /** Writes the submission. What happens after it is of the supervisor, so a session that dies here loses nothing. */
 export const handOver = Effect.fnUntraced(function*({ text }: Report, caller: RoleCaller, call: Call) {
   const change = yield* changeOf(caller)
@@ -127,8 +136,7 @@ export const handOver = Effect.fnUntraced(function*({ text }: Report, caller: Ro
   yield* holdTurn(now)
   yield* holdNoKey(text)
   const { commit, tree } = yield* bringCommit(now, caller.address)
-  const hasQuick = (yield* (yield* Records).mstackYaml()).checks.quick !== undefined
-  const quick_key = hasQuick ? yield* (yield* Tree).key(tree, "quick") : null
+  const quick_key = yield* quickKey(commit, tree)
   const met = yield* meetings(change, commit)
   const kept = yield* store.keepText(text)
   const number = (now.facts.last?.number ?? 0) + 1
@@ -138,7 +146,7 @@ export const handOver = Effect.fnUntraced(function*({ text }: Report, caller: Ro
     commit,
     meets: met.map((one) => one.change),
     lines: met.map((one) => `It meets ${one.change} in the same lines of ${one.files.join(", ")}. Whichever enters second is given back`),
-    hasQuick
+    hasQuick: quick_key !== null
   }
   const row: Omit<SubmissionRow, "at"> = {
     change,
@@ -178,20 +186,19 @@ export const handOverAgain = Effect.fnUntraced(function*(change: ChangeRow, comm
   const same = before.find((one) => one.commit === commit)
   if (same !== undefined) {
     const isKept = yield* store.readText({ path: same.report_path, sha256: same.report_sha256 }).pipe(Effect.as(true), Effect.orElseSucceed(() => false))
-    if (isKept) return { ...same, full_key: null, conflict: null }
+    if (isKept) return { ...same, quick_key: yield* quickKey(commit, same.tree, same), full_key: null, conflict: null }
   }
   const { path } = yield* (yield* Place).project
   const nothingNew = (says: string) => refuse("no-new-commit", says, "Commit what you did, and hand that over")
   if (commit === change.opened_base) return yield* nothingNew("there is no commit since it was opened")
   const tree = yield* holdCommit(path, change, commit, { nothingNew })
-  const hasQuick = (yield* (yield* Records).mstackYaml()).checks.quick !== undefined
   const kept = yield* store.keepText(lostReport)
   return {
     change: change.name,
     number: same?.number ?? Positive.make(Math.max(0, ...before.map(({ number }) => number)) + 1),
     commit,
     tree,
-    quick_key: hasQuick ? yield* (yield* Tree).key(tree, "quick") : null,
+    quick_key: yield* quickKey(commit, tree),
     full_key: null,
     conflict: null,
     report_path: kept.path,

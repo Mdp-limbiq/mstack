@@ -1,3 +1,4 @@
+import { Effect } from "effect"
 import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -12,11 +13,14 @@ import { inbox } from "./contracts/inbox.ts"
 import { supervise } from "./contracts/supervise.ts"
 import { record } from "./contracts/record.ts"
 import { contracts } from "./contracts/index.ts"
+import { helpOf } from "./help.ts"
+import { readFields } from "./input.ts"
 import { version } from "./version.ts"
 
 // The frame as a real process, with its arguments, its streams and its end.
 
 const run = fileURLToPath(new URL("./fixtures/run.ts", import.meta.url))
+const product = contracts.find((one) => one.name === "product")!
 let home: string
 let project: string
 
@@ -110,6 +114,13 @@ describe("standard input", () => {
     const read = (input: string) => JSON.parse(sample(["page", "--json"], { input }).out) as unknown
     expect(read(`---\ntitle: Fechas\n---\n${prose}`)).toEqual({ title: "Fechas", body: prose })
     expect(read(prose)).toEqual({ body: prose })
+  })
+
+  it("tells where the text goes when product reply receives words as a YAML key", async () => {
+    const bytes = Buffer.from("---\nunderstood: yes\nwords: $1500\n---\n")
+    const error = await Effect.runPromise(Effect.flip(readFields(product.forms["reply"]!, bytes)))
+    expect(error.says).toContain("`words` is not a YAML key")
+    expect(error.says).toContain("as it is after the second `---`")
   })
 
   it("reads keys in YAML", () => {
@@ -221,8 +232,19 @@ it("takes the options before the word too", () => {
 })
 
 describe("the help and the version", () => {
+  it("product reply help separates the owner's text from the YAML header", () => {
+    const help = helpOf(product, "reply")
+    expect(help).toMatch(/these keys in YAML between two lines of `---`:\n  understood +Only if it helps/)
+    expect(help).not.toMatch(/^ +words\s/m)
+    expect(help).toContain("After the second `---`, the text as it is:\n  What the owner said, exactly as they wrote it")
+  })
+
+  it("prose help describes the text without a field name", () => {
+    expect(helpOf(product, "close")).toContain("On standard input, the text as it is:\n  Exactly what the owner wrote")
+  })
+
   it("answers also when the rest is wrong", () => {
-    expect(sample(["--version"])).toEqual({ code: 0, out: "mstack 2.0.3\n", err: "" })
+    expect(sample(["--version"])).toEqual({ code: 0, out: "mstack 3.0.5\n", err: "" })
     expect(version).toBe(packageFile.version)
     const help = sample(["keys", "--help", "--colour"])
     expect(help.code).toBe(0)
@@ -356,9 +378,9 @@ describe("the row that each call leaves", () => {
     expect(sample(["nothing", "--colour"], { env }).code).toBe(2)
     const all = rows(env)
     expect(all.map((row) => [row["kind"], row["program"], row["exit_code"], row["failure"], row["version"]])).toEqual([
-      ["end", "sample nothing", 0, null, "2.0.3"],
-      ["end", "sample end", 1, null, "2.0.3"],
-      ["end", "sample nothing", 2, null, "2.0.3"]
+      ["end", "sample nothing", 0, null, "3.0.5"],
+      ["end", "sample end", 1, null, "3.0.5"],
+      ["end", "sample nothing", 2, null, "3.0.5"]
     ])
     expect(new Set(all.map((row) => row["request_id"])).size).toBe(3)
     for (const row of all) expect(row["seconds"]).toBeGreaterThan(0)

@@ -76,17 +76,17 @@ const fieldsOf = Effect.fnUntraced(function*(given: Given, item: BacklogItem | u
   return askedOf({ ...item, ...given, goal: goal! })
 })
 
-/** The architecture that was decided for the item, and why there is none when what it touches asks for one. */
+/** A declared danger path needs a decided architecture for the item. */
 const architectureOf = Effect.fnUntraced(function*(given: Given, { item, touches, yaml }: { readonly item: BacklogItem | undefined; readonly touches: Touches; readonly yaml: MstackYaml }) {
   const architectures = item === undefined ? [] : yield* (yield* Records).list("architecture")
   const decided = architectures.filter(({ value: { header } }) => header.state === "decided" && header.items.includes(item!.id)).at(-1)
   const no_architecture = given.no_architecture === true ? given.why_no_architecture! : null
   const danger = touches === "unknown" ? [] : thatMeet(touches, dangerOf(yaml))
-  if (danger.length > 0 && decided === undefined && no_architecture === null) {
+  if (danger.length > 0 && decided === undefined) {
     return yield* refuse(
       "architecture-due",
       `${danger.join(", ")} is where an error costs money, access or data, and no architecture of ${item?.id ?? "it"} is decided`,
-      "Ask for one with `mstack architecture ask`, or give `--no-architecture` with its reason, that the reviewer reads"
+      "`--no-architecture` does not apply to these paths. Ask for an architecture with `architecture_ask` and wait for a decision"
     )
   }
   return { architecture: decided === undefined ? null : DatedId.make(decided.id), no_architecture }

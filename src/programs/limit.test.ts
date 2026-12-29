@@ -72,7 +72,7 @@ describe("request draft, with a share of the plan", () => {
 
   it.live("is refused when its use cannot be read, and says which limit can be held", () =>
     Effect.gen(function*() {
-      yield* refused("no `quota_from` for plan-1", signedIn())
+      yield* refused("mstack account sign-in plan plan-1", signedIn())
       const codex = yield* makeCodex(signedInAs("berta@example.com", { secondary: { used: 12, resets: "2099-12-27T10:00:00.000Z" } }))
       yield* refused("signed in to an account that is not plan-1", signedIn(codex.folder))
       yield* codex.says(signedInAs(mail, { primary: { used: 12, resets: "2099-12-27T10:00:00.000Z" } }))

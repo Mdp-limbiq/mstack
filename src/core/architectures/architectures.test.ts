@@ -5,7 +5,7 @@ import answer from "../../programs/answer.ts"
 import architecture from "../../programs/architecture.ts"
 import askOwner from "../../programs/ask-owner.ts"
 import inbox from "../../programs/inbox.ts"
-import { actOnce, desk, refusal as refused } from "../../programs/owner-side/fixtures/desk.ts"
+import { act, actOnce, desk, refusal as refused } from "../../programs/owner-side/fixtures/desk.ts"
 import pending from "../duties/pending.ts"
 import { architectureFile, facturas, itemFile, requestFile, uuid } from "../guidance/fixtures/facturas.ts"
 import type { DatedId } from "../schema/ids.ts"
@@ -42,6 +42,22 @@ const approve = Effect.fnUntraced(function*(slug: DatedId, option = "A") {
 })
 
 describe("who can close an architecture", () => {
+  it.effect("dropping one takes back its question to the owner, also when it was dropped before", () =>
+    Effect.gen(function*() {
+      const slug = yield* proposal("change")
+      const { id: decision } = yield* one(cto, askOwner, "only", { architecture: slug })
+      expect((yield* actOnce(inbox, "only", {}))["text"]).toContain(text)
+      yield* drops(slug, cto)
+      expect(yield* header("decision", decision as DatedId)).toMatchObject({ state: "withdrawn", answer: null })
+      expect((yield* act(inbox, "only", {})).filter((one) => String(one["mark"]).startsWith("decision/"))).toEqual([])
+      // One that an earlier program dropped still has the question
+      const records = yield* Records
+      const { value } = yield* records.get("decision", decision as DatedId)
+      yield* records.write({ records: [{ kind: "decision", id: decision as DatedId, rev: value.header.rev, value: { ...value, header: { ...value.header, state: "asked" } } }], removes: [], message: "As it was left", by: cto })
+      yield* drops(slug, cto)
+      expect(yield* header("decision", decision as DatedId)).toMatchObject({ state: "withdrawn" })
+    }).pipe(Effect.provide(desk(files("High")))))
+
   for (const kind of ["target", "change"] as const) {
     const room = desk(files(kind === "target" ? "Medium" : "High"))
     it.effect(`only the owner's answer closes a ${kind} requiring approval`, () =>

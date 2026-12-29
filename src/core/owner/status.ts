@@ -27,8 +27,7 @@ import type { KeptRecord } from "../services/records.ts"
 import { Stages } from "../services/stages.ts"
 import type { ChangeNow } from "../services/stages.ts"
 import { MachineStore, Store } from "../services/store.ts"
-import { saidAt, toConfirmSince } from "./asked.ts"
-import { toConfirm } from "./marks.ts"
+import { requestWait, saidAt, toConfirmSince } from "./asked.ts"
 import { refuse } from "./check-text.ts"
 import { localTime } from "./local-time.ts"
 import { requestTitle } from "./titles.ts"
@@ -148,27 +147,30 @@ const sheetLines = Effect.fnUntraced(function*(asks: ReadonlyArray<AskSaid>) {
 
 const requestLines = Effect.fnUntraced(function*(asks: ReadonlyArray<AskSaid>) {
   const records = yield* Records
-  const waits: Readonly<Record<string, string>> = {
-    draft: "the owner to confirm it",
-    done: "the controller to try it"
+  const waits = {
+    confirm: "the owner to confirm it",
+    limit: "the owner to confirm another limit",
+    try: "the controller to try it"
   }
   const live = (yield* records.list("request")).filter(({ value }) => ["draft", "confirmed", "taken", "done"].includes(value.header.state))
   return yield* Effect.forEach(live, (record) =>
     Effect.gen(function*() {
       const { id, value } = record
-      const { items, limit_draft, state } = value.header
+      const { items, state } = value.header
       const states = yield* Effect.forEach(items, (item) => Effect.map(records.find("backlog", item), (one) => one?.value.header.state))
       const done = states.filter((one) => one === "done").length
-      const waiting = state === "confirmed" ? confirmedWaits(id, asks) : { waits_for: waits[state] }
+      const action = requestWait(record)
+      const confirmation = action === "confirm" || action === "limit"
+      const waiting = action !== undefined ? { waits_for: waits[action] } : state === "confirmed" ? confirmedWaits(id, asks) : {}
       return line({
         about: "request",
         subject: id,
         state,
         names: items,
         more: `«${requestTitle(value)}»${items.length === 0 ? "" : `, ${done} of ${items.length} items done`}`,
-        ...(limit_draft === null ? waiting : { waits_for: "the owner to confirm another limit" }),
-        ...(toConfirm(value) === undefined ? {} : { waits: "owner" }),
-        since: toConfirm(value) !== undefined
+        ...waiting,
+        ...(confirmation ? { waits: "owner" } : {}),
+        since: confirmation
           ? yield* toConfirmSince(record)
           : state === "confirmed" || state === "done"
           ? yield* saidAt(`request.${state}`, id)
@@ -194,6 +196,8 @@ const changeLine = (now: ChangeNow, batch: Batch) => {
     ? `its ${quick === "running" ? "quick" : full === "running" ? "full" : "next"} checks`
     : now.stage === "queued"
     ? batch === undefined ? "the merge queue" : batch.members.includes(change.name) ? `the batch ${batch.batch.id}` : `the batch ${batch.batch.id} to end`
+    : now.stage === "approving" && now.facts.architectureDue?.length
+    ? change.item === null ? "the danger paths to be removed" : `a decided architecture for ${change.item}`
     : undefined
   return line({
     about: "change",

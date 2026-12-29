@@ -1,6 +1,6 @@
 {
   "name": "mstack",
-  "version": "2.0.3",
+  "version": "3.0.5",
   "description": "A team of agents that carries a project from what its owner asked to a result that holds",
   "private": true,
   "license": "Apache-2.0",

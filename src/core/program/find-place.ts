@@ -47,6 +47,10 @@ const isProject = (folder: string) => existsSync(join(folder, "mstack.yaml")) ||
 
 class NoProjectHere extends Misused {}
 
+/** An unknown --project or an ambiguous portfolio still needs a correction. */
+export const projectIfHere = Effect.flatMap(Place, ({ project }) =>
+  project.pipe(Effect.catchIf((error) => error instanceof NoProjectHere, () => Effect.undefined)))
+
 // Keep project selection failed for CallLog so it uses the machine, not the rejected project's store.
 class InitHasMstack extends Misused {}
 
@@ -206,7 +210,8 @@ export const findPlace = Effect.fnUntraced(function*({ env, folder, project: ask
     if (its !== undefined) {
       const [first, ...others] = its.projects
       if (first !== undefined && others.length === 0) return yield* checkSelected(first)
-      return yield* new Misused({
+      const Missing = first === undefined && !forInit ? NoProjectHere : Misused
+      return yield* new Missing({
         says: `this folder has ${its.projects.length} projects. Say which one: --project <name>, with one of ${
           its.projects.map((one) => one.name).join(", ")
         }`
@@ -216,8 +221,7 @@ export const findPlace = Effect.fnUntraced(function*({ env, folder, project: ask
     const at = upFrom(here).find(isProject)
     const selected = forInit ? yield* repositoryHere(here, at) : at
     if (selected !== undefined) return yield* fromFolder(selected, null)
-    const Missing = forInit ? NoProjectHere : Misused
-    return yield* new Missing({ says: "there is no project in this folder. Go to it, or give --project <name or path>" })
+    return yield* new NoProjectHere({ says: "there is no project in this folder. Go to it, or give --project <name or path>" })
   }).pipe(Effect.catchTag("GitRefused", (error) => new Unavailable({ needs: "the Git repository", says: error.message }))))
 
   return Place.of({ project, projects, controller, folder, mstackHome, env })

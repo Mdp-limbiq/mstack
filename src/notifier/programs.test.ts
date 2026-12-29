@@ -31,8 +31,18 @@ const mstack = (args: ReadonlyArray<string>, env: Record<string, string> = {}, c
 }
 
 describe("mstack wait", () => {
+  const withNotifier = { ...chat, HELD: JSON.stringify(["notifier"]) }
+
+  it("ends with 1 and tells the chat how to read the inbox and start the missing notifier", () => {
+    const { code, out, err } = mstack(["wait", "--timeout", "1s"], chat)
+    expect([code, out]).toEqual([1, ""])
+    expect(err).toContain("no-notifier")
+    expect(err).toContain("The notifier of this computer is not running, so nothing would wake this chat")
+    expect(err).toContain("Read `mstack inbox` now and at each turn, and tell the owner: `mstack setup --install` makes the computer start the notifier, and `mstack notifier` runs it in a terminal")
+  })
+
   it("prints the line and ends with 0", () => {
-    const { code, out } = mstack(["wait"], { ...chat, WAKES: JSON.stringify([["facturas", "chat-1", 7]]) })
+    const { code, out } = mstack(["wait"], { ...withNotifier, WAKES: JSON.stringify([["facturas", "chat-1", 7]]) })
     expect([code, out]).toEqual([0, `${wakeLine}\n`])
     expect(wakeLine).toBe("mstack: something needs you. Run \"mstack inbox\".")
     expect(replacedLine).toBe("mstack: replaced. Do nothing.")
@@ -42,7 +52,7 @@ describe("mstack wait", () => {
     const other = mstack(["wait"], { CLAUDE_CODE_SESSION_ID: "chat-2" })
     expect([other.code, other.out]).toEqual([1, ""])
     expect(other.err).toContain("not-registered")
-    const late = mstack(["wait", "--timeout", "1s"], chat)
+    const late = mstack(["wait", "--timeout", "1s"], withNotifier)
     expect([late.code, late.out]).toEqual([4, ""])
   })
 })

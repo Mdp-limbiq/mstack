@@ -142,7 +142,7 @@ describe("init chooses and repeats the same repository", () => {
           expect(snapshot(world.project, except), "the outer project was written").toEqual(before)
           expect(callsAt(outerDb)).toEqual(outerCalls)
           const original = callsAt(machineDb)
-          expect(original).toMatchObject([{ request_id: firstId, exit_code: 0, version: "2.0.3", output: expect.stringContaining('"project":"child"') }])
+          expect(original).toMatchObject([{ request_id: firstId, exit_code: 0, version: "3.0.5", output: expect.stringContaining('"project":"child"') }])
 
           const alias = join(world.root, "child link")
           symlinkSync(child, alias)
@@ -197,7 +197,7 @@ describe("init chooses and repeats the same repository", () => {
             expect(answer).toMatchObject({ exitCode: 1, stdout: "", stderr: expect.stringContaining("refused: has-mstack\n") })
             expect(answer.stderr).toContain(owner)
             expect(callsAt(machineDb).find((row) => row["request_id"] === nextId)).toMatchObject({
-              program: "init", version: "2.0.3", exit_code: 1, output: null, failure: null
+              program: "init", version: "3.0.5", exit_code: 1, output: null, failure: null
             })
             expect(yield* run({ cwd: other, args: [...thisCall, ...selection], text: printYaml(given) })).toMatchObject({
               exitCode: 1, stdout: "", stderr: expect.stringContaining("refused: has-mstack\n")
@@ -245,7 +245,7 @@ describe("init chooses and repeats the same repository", () => {
             const added = callsAt(machineDb).filter((one) => !seen.has(one["request_id"]))
             expect(added).toMatchObject([{
               request_id: requestId ?? expect.stringMatching(/^[0-9a-f-]{36}$/),
-              program: "init", version: "2.0.3", exit_code: code, output: null,
+              program: "init", version: "3.0.5", exit_code: code, output: null,
               failure: code === 3 ? expect.stringMatching(/^[0-9a-f]{64}$/) : null
             }])
             expect(added[0]?.["seconds"]).toBeGreaterThanOrEqual(0)
@@ -255,7 +255,7 @@ describe("init chooses and repeats the same repository", () => {
                 const fingerprint = added[0]?.["failure"]
                 if (typeof fingerprint !== "string") throw new Error("The failed call has no fingerprint")
                 expect(db.prepare("SELECT * FROM failure WHERE fingerprint = ?").get(fingerprint)).toMatchObject({
-                  program: "init", version: "2.0.3", class: "Unavailable"
+                  program: "init", version: "3.0.5", class: "Unavailable"
                 })
               } finally {
                 db.close()
@@ -700,6 +700,21 @@ describe("init", () => {
       expect(stdout.split("\n").filter((line) => line.includes("plan-2"))).toHaveLength(1)
       expect(machineFile(world, "accounts").used["facturas-2"]).toEqual({ plan: "plan-2" })
       expect(machineFile(world, "projects").projects).toHaveLength(3)
+    }))
+
+  test("keeps the pool default instead of taking another project's account after a lift", {
+    accounts: {
+      used: { otro: { plan: "plan-2" }, facturas: { plan: "plan-2" } },
+      several: { plan: { words: "Usa ambas", day: "2026-12-28" } }
+    }
+  }, (init, world) =>
+    Effect.gen(function*() {
+      others(world)
+      const { exitCode, stdout } = yield* init()
+      expect(exitCode).toBe(0)
+      expect(stdout).toMatch(/^facturas-2\n/)
+      expect(stdout).not.toContain("plan-2")
+      expect(machineFile(world, "accounts").used).toEqual({ otro: { plan: "plan-2" }, facturas: { plan: "plan-2" } })
     }))
 
   test("gives the general CTO the first model of the first pool when nobody chose one", {

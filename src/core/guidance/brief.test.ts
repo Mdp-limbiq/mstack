@@ -317,6 +317,51 @@ describe("the slots", () => {
     }).pipe(Effect.provide(facturas(simple()))))
 })
 
+describe("writing for the owner", () => {
+  const heading = "**What ends in front of the owner.**"
+  const first = "- Español neutro y sin voseo. Di «dinero»."
+  const writers = ["general-cto", "line-cto/web", "infrastructure-cto", "product/2026-12-23-ficha", "product/2026-12-23-prueba", "architect/2026-12-23-tax"]
+  const projectIn = (owner_language: string) => facturas({
+    project: { owner_language },
+    records: {
+      ...architectureFile("2026-12-23-tax"),
+      ...askFile("2026-12-23-ficha", "La ficha", { for: "sheet", requests: ["2026-12-23-request-1"] }),
+      ...askFile("2026-12-23-prueba", "La prueba", { for: "trial", milestone: "m1" })
+    }
+  })
+
+  it.effect("the three CTOs, product and architect get the controller's Spanish style in their system prompts", () =>
+    Effect.gen(function*() {
+      const style = (yield* valuesOf("controller"))["owner.style"]!
+      assert.strictEqual(style.split("\n")[0], first)
+      const block = `${heading} A question, a report, the result of a request and a notice are for somebody who does not read code. Write them in Spanish, like this, also when the controller is who shows them:
+${style}`
+      for (const who of writers) assert.include((yield* briefOf(who)).system, block, who)
+    }).pipe(Effect.provide(projectIn("es"))))
+
+  it.effect("the writer and reviewer get no owner style", () =>
+    Effect.gen(function*() {
+      yield* submitted("invoice-dates", 1, commit)
+      for (const who of ["writer/invoice-dates", "reviewer/invoice-dates"]) {
+        const { text } = yield* briefOf(who)
+        assert.notInclude(text, heading, who)
+        assert.notInclude(text, first, who)
+      }
+    }).pipe(Effect.provide(facturas(simple({ project: { owner_language: "es" } })))))
+
+  it.effect("a language without a style leaves out the block and keeps the language", () =>
+    Effect.gen(function*() {
+      for (const who of writers) {
+        const slots = yield* valuesOf(who)
+        assert.strictEqual(slots["owner.language"], "English", who)
+        assert.isUndefined(slots["owner.style"], who)
+        const { text } = yield* briefOf(who)
+        assert.notInclude(text, heading, who)
+        assert.notInclude(text, first, who)
+      }
+    }).pipe(Effect.provide(projectIn("en"))))
+})
+
 describe("the same bytes", () => {
   for (const who of roles) {
     it.effect(`${who}: built twice it is the same`, () =>
@@ -737,6 +782,25 @@ it.effect("what a duty says goes after \"You owe\"", () =>
     yield* now
     assert.include((yield* briefOf("general-cto")).text, "- You owe the answer to a flag, since 10:42.")
   }).pipe(Effect.provide(facturas(simple({ owed: [{ address: "general-cto", says: "the answer to a flag.", since: at("10:42") }] })))))
+
+it.effect("a duty that waits for the CTO or for the owner is not told as owed, and goes after what is", () =>
+  Effect.gen(function*() {
+    yield* now
+    const { turn } = yield* briefOf("general-cto")
+    assert.include(turn, "- You owe the answer to a flag, since 10:42.")
+    assert.include(turn, "- It waits for the role above you, and you owe nothing of it until it comes back to you: the change `dates`.")
+    assert.include(turn, "- It waits for the owner, and you owe nothing of it until it comes back to you: the request of totals.")
+    assert.notInclude(turn, "You owe the change")
+    assert.notInclude(turn, "You owe the request")
+    assert.isBelow(turn.indexOf("You owe the answer"), turn.indexOf("It waits for"))
+    // One that waits for a reply is still its own to move
+    assert.include(turn, "- You owe the sheet, since 10:42.")
+  }).pipe(Effect.provide(facturas(simple({ owed: [
+    { address: "general-cto", says: "the change `dates`.", since: at("10:42"), waits_for: "cto" },
+    { address: "general-cto", says: "the request of totals.", since: at("10:42"), waits_for: "owner" },
+    { address: "general-cto", says: "the answer to a flag.", since: at("10:42") },
+    { address: "general-cto", says: "the sheet.", since: at("10:42"), waits_for: "reply" }
+  ] })))))
 
 it.effect("what waits for the limit of its request is neither owed nor unread, and a CTO is told to leave it", () =>
   Effect.gen(function*() {

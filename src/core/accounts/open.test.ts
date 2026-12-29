@@ -2,7 +2,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Result } from "effect"
 import { accounts, providers } from "../records/fixtures/machine.ts"
 import { Refused } from "../schema/errors.ts"
-import { AccountId, PoolId, ProjectName, ProviderId } from "../schema/ids.ts"
+import { AccountId, Day, PoolId, ProjectName, ProviderId } from "../schema/ids.ts"
+import { takeTheirs } from "../records/new-project/accounts.ts"
+import { accountOf, tooMany } from "../records/opened.ts"
 import type { Opened } from "../records/machine-files.ts"
 import type { Account, Accounts, Provider } from "../schema/machine/index.ts"
 import { cutIdentity, identityOf } from "./identity.ts"
@@ -27,6 +29,19 @@ const ruleOf = <A>(effect: Effect.Effect<A, { readonly message: string }>) =>
   Effect.map(Effect.result(effect), (it) => Result.isFailure(it) && it.failure instanceof Refused ? it.failure.rule : it)
 
 describe("opening an account", () => {
+  it("init keeps its own pool account when the owner lifted the provider limit", () => {
+    const name = ProjectName.make("facturas")
+    const first = AccountId.make("plan-1")
+    const second = AccountId.make("plan-2")
+    const before = opened({ used: { [name]: { [plan.id]: second }, [ProjectName.make("otro")]: { [plan.id]: second } } })
+    assert.deepStrictEqual(Result.getOrThrow(takeTheirs(before, "nuevo")), [{ provider: plan.id, account: second, instead: first }])
+    const lifted = opened({ ...before.accounts, several: { [plan.id]: { words: "Usa ambas", day: Day.make("2026-12-28") } } })
+    assert.deepStrictEqual(Result.getOrThrow(takeTheirs(lifted, "nuevo")), [])
+    assert.isEmpty(tooMany(lifted, plan, [name, "nuevo"]))
+    assert.strictEqual(accountOf(lifted, "nuevo", "main")?.id, first)
+    assert.strictEqual(accountOf(lifted, name, "main")?.id, second)
+  })
+
   it.effect("the same account twice is refused", () =>
     Effect.gen(function*() {
       const rule = yield* ruleOf(withAccount(opened(), { account: planAccount("plan-3", "b***@example.com"), provider: plan, pool: undefined, projects: "all" }))

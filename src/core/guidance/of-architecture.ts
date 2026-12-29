@@ -13,6 +13,7 @@ import { Workspaces } from "../services/workspaces.ts"
 import { fact, written } from "./known.ts"
 import type { Known } from "./known.ts"
 import { nowOf } from "./now.ts"
+import { ownerSlots } from "./owner-slots.ts"
 import type { Slots } from "./template.ts"
 import { code, cut, entriesFor, inline, listed } from "./words.ts"
 
@@ -89,6 +90,7 @@ export const architectSlots = Effect.fnUntraced(function*(known: Known, id: Date
   const slots: Slots = {
     ...slotsOfArchitecture(now, known),
     "project.instructions": yield* known.instructions,
+    ...yield* ownerSlots(known),
     "architecture.asked_by": fact(header.asked_by, path),
     "architecture.decided_by": fact(code(deciderOf(header)), path),
     "architecture.target": header.kind === "target" ? fact("yes", path) : undefined,

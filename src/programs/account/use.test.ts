@@ -1,16 +1,19 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
+import { TestClock } from "effect/testing"
 import { existsSync } from "node:fs"
 import { chmod, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { layerStores } from "../../../test/support/store.ts"
 import { layerSystem } from "../../platform/layer.ts"
 import type { Machine } from "../../core/accounts/fixtures/computer.ts"
 import { makeProjects } from "../../core/accounts/fixtures/projects.ts"
-import { byShare, session, teamFiles, thatIsRead } from "../../core/accounts/fixtures/team.ts"
+import { byShare, layerTeam, session, teamFiles, thatIsRead } from "../../core/accounts/fixtures/team.ts"
 import { finishCutUses, recordsOf, storeOf } from "../../core/accounts/index.ts"
 import type { Caller } from "../../core/program/caller.ts"
 import type { Project } from "../../core/program/place.ts"
 import { accounts as someAccounts } from "../../core/records/fixtures/machine.ts"
+import { readOpened } from "../../core/records/machine-files.ts"
 import { parseYaml } from "../../core/schema/codec.ts"
 import { dutyId } from "../../core/schema/duties.ts"
 import { sha256 } from "../../core/schema/hash.ts"
@@ -20,7 +23,7 @@ import { Credentials } from "../../core/services/accounts.ts"
 import { FileFailed, Files } from "../../core/services/platform.ts"
 import { MachineStore, Stores } from "../../core/services/store.ts"
 import type { ProjectWrites } from "../../core/services/store.ts"
-import { act, controller, read, refusal } from "../owner-side/fixtures/desk.ts"
+import { act, controller, project, read, refusal } from "../owner-side/fixtures/desk.ts"
 import use from "./use.ts"
 
 const owner: Caller = { _tag: "Owner", inputIsTerminal: true }
@@ -265,6 +268,133 @@ const layerDiesAt = (at: number, after: boolean) => {
     })))
   )
 }
+
+describe("account use by pool", () => {
+  const words = "Usa las dos cuentas a la vez"
+  const spare = { ...to2, pool: "spare" }
+  const lift = { ...spare, several: true, words }
+  const day = "2026-12-28"
+  const team = Layer.mergeAll(
+    layerTeam(teamFiles(null), { accounts: {
+      used: { facturas: { plan: "plan-1" } },
+      pools: { ...someAccounts.pools, spare: { account: "plan-1", projects: ["facturas"] } }
+    } }),
+    layerStores,
+    Layer.succeed(Credentials, {
+      current: () => Effect.die("not needed"), keep: () => Effect.void, remove: () => Effect.void,
+      refused: () => Effect.void, isThere: () => Effect.succeed(true)
+    })
+  )
+  const file = Effect.map(readOpened, ({ accounts }): typeof someAccounts => accounts)
+  const chosen = { by_pool: { facturas: { spare: "plan-2" } }, several: { plan: { words, day } } }
+  const said = {
+    log: [`pool spare: plan-1 -> plan-2, limit on active accounts lifted on ${day}`], why: [words], actors: ["owner"],
+    events: [{ provider: "plan", account: "plan-2", pool: "spare", before: "plan-1", words }], open: 0, intents: 1
+  }
+
+  it.effect("refuses a second account without a lift and a pool of another provider", () =>
+    Effect.gen(function*() {
+      const before = yield* file
+      const error = yield* Effect.flip(act(use, "only", spare, { caller: owner }))
+      assert.include(error.message, "too-many-accounts")
+      assert.include(error.message, "--several")
+      assert.strictEqual(yield* refusal(use, "only", { ...lift, pool: "other" }), "other-provider")
+      assert.strictEqual(yield* refusal(use, "only", lift, { caller: owner }), "not-the-owner")
+      assert.deepStrictEqual(yield* file, before)
+      assert.strictEqual((yield* saidIn(project)).intents, 0)
+    }).pipe(Effect.provide(team)))
+
+  it.effect("--several of the owner at a terminal needs no words, and from a chat with none it is refused", () =>
+    Effect.gen(function*() {
+      assert.strictEqual(yield* refusal(use, "only", { ...spare, several: true }, { caller: controller }), "not-the-owner")
+      yield* act(use, "only", { ...spare, several: true }, { caller: owner })
+      assert.deepStrictEqual((yield* file).by_pool, chosen.by_pool)
+      assert.strictEqual((yield* file).several?.plan?.words, "The owner lifted it at their terminal")
+    }).pipe(Effect.provide(team)))
+
+  it.effect("a key in the words of a lift reaches neither the file nor an intent", () =>
+    Effect.gen(function*() {
+      const before = yield* file
+      assert.strictEqual(yield* refusal(use, "only", { ...lift, words: "sk-" + "x".repeat(30) }), "no-key")
+      assert.deepStrictEqual(yield* file, before)
+      assert.strictEqual((yield* saidIn(project)).intents, 0)
+    }).pipe(Effect.provide(team)))
+
+  it.effect("--several records the lift and --all moves only roles of the named pool where it is open", () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(Date.parse(day))
+      yield* writes(project, (tx) => Effect.gen(function*() {
+        yield* tx.insert("session", session("writer/pdf"))
+        yield* tx.insert("session", session("reviewer/pdf", { state: "busy" }))
+        yield* tx.insert("session", session("reviewer/tax"))
+        yield* waits("take-request", "2026-12-22-fechas", "general-cto")(tx)
+      }))
+      const rows = yield* act(use, "only", { ...lift, all: true })
+      assert.deepStrictEqual(rows, [
+        { project: "facturas", provider: "plan", pool: "spare", from: "plan-1", to: "plan-2" },
+        { project: "facturas", address: "reviewer/pdf", moves: "at turn end" },
+        { project: "facturas", address: "reviewer/tax", moves: "now" }
+      ])
+      assert.deepInclude(yield* file, { ...chosen, used: { facturas: { plan: "plan-1" } } })
+      assert.deepStrictEqual(yield* saidIn(project), said)
+      const now = (yield* act(use, "only", {})).filter(({ provider }) => provider === "plan")
+      assert.deepStrictEqual(now.map(({ pool, account, since }) => [pool, account, since]), [
+        [undefined, "plan-1", null], ["spare", "plan-2", day + "T00:00:00.000Z"]
+      ])
+      assert.include(yield* read(use, "only", {}), "pool spare")
+    }).pipe(Effect.provide(team)))
+
+  it.effect("a provider-wide choice clears its pool choices and keeps the lift", () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(Date.parse(day))
+      yield* act(use, "only", lift)
+      yield* act(use, "only", { provider: "keys", account: "key-1", pool: "other" }, { caller: owner })
+      yield* act(use, "only", to2, { caller: owner })
+      assert.deepInclude(yield* file, {
+        used: { facturas: { plan: "plan-2" } }, by_pool: { facturas: { other: "key-1" } }, several: chosen.several
+      })
+      const now = (yield* act(use, "only", {})).filter(({ provider }) => provider === "plan")
+      assert.deepStrictEqual(now.map(({ pool, account }) => [pool, account]), [[undefined, "plan-2"]])
+    }).pipe(Effect.provide(team)))
+
+  it.effect("a lift still takes effect when the pool already uses that account", () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(Date.parse(day))
+      yield* act(use, "only", { ...lift, account: "plan-1" })
+      assert.deepInclude(yield* file, { by_pool: { facturas: { spare: "plan-1" } }, several: chosen.several })
+      yield* act(use, "only", spare, { caller: owner })
+      assert.deepInclude(yield* file, chosen)
+      assert.lengthOf((yield* saidIn(project)).log, 2)
+    }).pipe(Effect.provide(team)))
+
+  it.effect("finishes a 2.0.3 intent and reads its account.used event without a pool or lift", () =>
+    Effect.gen(function*() {
+      const data = { provider: "keys", to: "key-1", projects: [{ name: "facturas", from: ["key-2"] }], words: null }
+      yield* writes(project, (tx) => tx.intend({ kind: "account", subject: "keys", data }))
+      assert.strictEqual(yield* finishCutUses(project), 1)
+      assert.deepInclude(yield* file, { used: { facturas: { plan: "plan-1", keys: "key-1" } } })
+      assert.deepInclude(yield* saidIn(project), {
+        log: ["key-2 -> key-1"], events: [{ provider: "keys", account: "key-1", before: "key-2", words: null }], open: 0
+      })
+      const key = (yield* act(use, "only", {})).find(({ provider }) => provider === "keys")
+      assert.isString(key!["since"])
+      assert.notProperty(key, "pool")
+    }).pipe(Effect.provide(team)))
+
+  it.effect.each([false, true])("finishes a pool order cut at the file write (after it: %s)", (after) =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(Date.parse(day))
+      const exit = yield* Effect.exit(act(use, "only", lift).pipe(Effect.provide(layerDiesAt(1, after))))
+      assert.strictEqual(exit._tag, "Failure")
+      assert.strictEqual((yield* saidIn(project)).open, 1)
+      assert.strictEqual((yield* file).several !== undefined, after)
+      yield* TestClock.adjust("1 day")
+      assert.strictEqual(yield* finishCutUses(project), 1)
+      assert.strictEqual(yield* finishCutUses(project), 0)
+      assert.deepInclude(yield* file, chosen)
+      assert.deepStrictEqual(yield* saidIn(project), said)
+    }).pipe(Effect.provide(team)))
+})
 
 describe("account use, after one that was cut", () => {
   it.live.each([1, 2, 3])("the last account that the owner named stays, also when the older order was cut at its write %i in another project", (at) =>

@@ -45,11 +45,12 @@ describe("command lines", () => {
     ["ask-owner", "project", 0, []],
     ["notify-owner", "project", 0, ["kind"]],
     ["submit", "project", 0, []],
-    ["check", "project", 1, ["again", "detach", "suite"]],
+    ["check", "project", 1, ["again", "detach", "own", "suite"]],
     ["serve", "project", 1, ["side", "stop"]],
     ["review", "project", 1, ["architecture", "commit"]],
     ["send", "project", 1, ["note", "reply-to", "stop"]],
     ["pending give", "project", 1, ["about", "by"]],
+    ["pending later", "project", 1, ["by"]],
     ["pending done", "project", 1, []],
     ["pending drop", "project", 1, []],
     ["pending list", "project", 0, ["all"]],
@@ -74,6 +75,7 @@ describe("command lines", () => {
     ["rebuild", "project", 0, []],
     ["retire", "project", 0, []],
     ["account add", "project", 1, ["monthly-usd", "pool", "projects"]],
+    ["account sign-in", "owner", 2, []],
     ["account pool", "project", 1, ["projects"]],
     ["account limit", "project", 2, []],
     ["account list", "project", 0, []],
@@ -81,7 +83,7 @@ describe("command lines", () => {
     ["account check", "project", 1, []],
     ["account report", "project", 0, ["by", "waits"]],
     ["account status", "project", 2, ["all", "fresh"]],
-    ["account use", "project", 2, ["all"]],
+    ["account use", "project", 2, ["all", "pool", "several"]],
     ["account model", "project", 2, ["effort", "pool"]],
     ["product ask", "project", 1, []],
     ["product answer", "project", 1, []],
@@ -139,7 +141,7 @@ it("names the rules in one way, once for each form", () => {
 })
 
 describe("tools available to each role", () => {
-  const shared = ["account_status", "brief", "pending_done", "pending_drop", "pending_give", "pending_list", "record_get", "record_list", "record_put", "send", "status"]
+  const shared = ["account_status", "brief", "pending_done", "pending_drop", "pending_give", "pending_later", "pending_list", "record_get", "record_list", "record_put", "send", "status"]
   const cto = [
     ...shared, "abandon", "architecture_ask", "architecture_read", "architecture_decide", "architecture_drop",
     "ask_owner", "check", "direct", "events", "flag_settle", "notify_owner", "open", "record_log",

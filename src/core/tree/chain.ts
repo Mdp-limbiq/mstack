@@ -8,6 +8,7 @@ import { Store } from "../services/store.ts"
 import { Tree } from "../services/tree.ts"
 import { announceAll } from "./announce.ts"
 import type { Where } from "./folder.ts"
+import { finishPrepared } from "./prepared.ts"
 import type { Member, Publishing } from "./receipt.ts"
 import { mstackAuthor } from "./run-folder.ts"
 import { endTurn } from "./turns.ts"
@@ -143,6 +144,7 @@ export const build = Effect.fnUntraced(function*(where: Where, turn: ReadonlyArr
   const { conflicts, links } = yield* tryEach(where, base, held)
   const chain = links.length === 0 ? undefined : yield* commitLinks(where, batch, base, links)
   const [first, ...rest] = chain?.members ?? []
+  const ended = chain === undefined ? [batch] : []
   const back = conflicts.map(({ change }) => change)
   yield* announceAll({ store, stages: yield* Stages }, back, (tx) =>
     Effect.gen(function*() {
@@ -151,13 +153,14 @@ export const build = Effect.fnUntraced(function*(where: Where, turn: ReadonlyArr
         yield* tx.update("batch_member", { batch, change }, { result: "conflict" })
       }
       if (back.length > 0) yield* tx.event({ actor: "merge", kind: "batch.failed", subject: batch, data: { batch, changes: back } })
-      yield* endTurn(tx, back)
+      yield* endTurn(tx, back, ended)
       if (chain === undefined) return yield* tx.update("batch", { id: batch }, { state: "failed" })
       for (const { change, link } of chain.members) yield* tx.update("batch_member", { batch, change }, { link_commit: link })
       yield* tx.update("batch_member", { batch, link_commit: null, result: "waiting" }, { result: "put_back" })
       yield* tx.update("batch", { id: batch }, { tip_commit: chain.members.at(-1)!.link, tip_tree: chain.tree, state: "checking" })
       yield* tx.event({ actor: "merge", kind: "batch.built", subject: batch, data: { batch, changes: chain.members.map(({ change }) => change) } })
     }))
+  yield* finishPrepared([], ended)
   return {
     conflicts,
     chain: first === undefined ? undefined : {

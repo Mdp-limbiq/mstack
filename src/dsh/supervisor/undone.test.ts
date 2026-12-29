@@ -169,6 +169,23 @@ describe("a duty that was left undone", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("a writer's duty still passes from the line CTO to the general CTO", () => {
+    const { layer } = world({ opens: true, owed: [writing] })
+    return Effect.gen(function*() {
+      yield* setClock()
+      yield* openChange
+      for (const address of [writer, lineCto]) {
+        for (let turn = 0; turn < 3; turn++) {
+          yield* round
+          yield* turnEnds(address, well)
+        }
+      }
+      expect(yield* stateOf(writing)).toMatchObject({ attempt: 6, passed_to: cto })
+      const sent = yield* (yield* Store).rows("outbox", { kind: "duty.escalated" })
+      expect(sent.map(({ address }) => address).sort()).toEqual([cto, lineCto])
+    }).pipe(Effect.provide(layer))
+  })
+
   it.effect("starts again with new messages when it is given again", () => {
     const { asked, layer } = world({ opens: true, owed: [writing] })
     return Effect.gen(function*() {

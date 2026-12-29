@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import { modulesIn } from "../../modules.ts"
 import { Place } from "../program/place.ts"
 import { Unavailable } from "../schema/errors.ts"
-import type { ChangeName, Commit } from "../schema/ids.ts"
+import type { ChangeName } from "../schema/ids.ts"
 import { Stage, stageOwner } from "../schema/stages.ts"
 import { Files, Git } from "../services/platform.ts"
 import { Records } from "../services/records.ts"
@@ -33,10 +33,11 @@ const make = Effect.gen(function*() {
   const { path: project } = yield* (yield* Place).project
   const files = yield* loadStages
 
-  const changed = new Map<Commit, ReadonlyArray<string>>()
+  const changed = new Map<string, ReadonlyArray<string>>()
   const filesSince: FilesSince = Effect.fnUntraced(function*(change, last) {
-    const known = changed.get(last.commit) ?? (yield* changedSince(project, change, last))
-    changed.set(last.commit, known)
+    const key = `${change.opened_base}..${last.commit}`
+    const known = changed.get(key) ?? (yield* changedSince(project, change, last))
+    changed.set(key, known)
     return known
   })
 
@@ -48,6 +49,7 @@ const make = Effect.gen(function*() {
   }
 
   const owes = Effect.fnUntraced(function*(stage: Stage, facts: ChangeFacts) {
+    if (stage === "approving" && facts.architectureDue?.length) return yield* ctoOf(facts.change)
     const owner = stage === "writing" && facts.reviewResolution?.state === "held" ? "cto" : stageOwner[stage]
     const { writer } = facts.change
     const by = { writer, reviewer: reviewerOf(facts) } as const

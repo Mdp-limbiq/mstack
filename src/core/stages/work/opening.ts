@@ -12,6 +12,7 @@ import type { NewRecord } from "../../services/records.ts"
 import { Store } from "../../services/store.ts"
 import type { NewMessageOf } from "../../services/store.ts"
 import { Workspaces } from "../../services/workspaces.ts"
+import { finishPrepared } from "../../tree/prepared.ts"
 import { reposIn } from "../../workspaces/carry.ts"
 import { beforeName, nameOf, saveRef } from "../../workspaces/names.ts"
 import { fit, isTooLong } from "../say/fit.ts"
@@ -146,5 +147,6 @@ export const finishOpening = Effect.fnUntraced(function*(intent: Uuid, opening: 
       if (answer !== undefined) yield* keepAnswer(tx, answer.call, output)
     })
   )
+  if (gives_up !== null) yield* finishPrepared([gives_up.change])
   return output
 })

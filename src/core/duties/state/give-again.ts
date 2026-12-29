@@ -11,6 +11,12 @@ import type { ProjectWrites } from "../../services/store.ts"
  */
 export const giveAgain = Effect.fnUntraced(function*(tx: ProjectWrites, duty: DutyId, only?: Sha256) {
   for (const { given, revision, waits_for, waits_since } of yield* tx.rows("duty_state", { duty, passed_to: { not: null }, ...(only === undefined ? {} : { revision: only }) })) {
+    const { kind, address } = parseDutyId(duty)
+    // The reply reaches the holder. A positive given remembers that the giver already heard of this revision.
+    if (kind === "pending") {
+      yield* tx.update("duty_state", { duty, revision }, { given: given + 1, attempt: 0, passed_to: null })
+      continue
+    }
     yield* tx.update("duty_state", { duty, revision }, {
       given: given + 1,
       attempt: 0,
@@ -19,7 +25,7 @@ export const giveAgain = Effect.fnUntraced(function*(tx: ProjectWrites, duty: Du
       waits_since: null,
       since: tx.at
     })
-    const role = roleOf(parseDutyId(duty).address)
+    const role = roleOf(address)
     // The wait ends here, and nobody else will know since when it was. The ones of the owner's chat are not counted
     if (waits_for === null || waits_since === null || role === "controller") continue
     const seconds = Math.max(0, Date.parse(tx.at) - Date.parse(waits_since)) / 1000

@@ -6,7 +6,7 @@ import { table } from "./table.ts"
 // What is left in each account, as shown by `account status`.
 
 export type Line = WindowNow | UsedNow
-const isWindow = (one: Line): one is WindowNow => "window" in one
+const isWindow = (one: Line): one is WindowNow => "provider" in one
 
 const day = 86_400_000
 
@@ -29,21 +29,25 @@ const agoText = (time: Time, now: number) => {
 const money = (amount: number) => amount.toFixed(2).replace(/\.00$/, "")
 
 const lineOf = (one: WindowNow, now: number, zone: string) => {
-  const { amount, cap, currency, read_at, resets_at, source, used_percent } = one
-  const isKnown = used_percent !== null || amount !== null
-  const spent = cap === null ? undefined : `${(amount ?? 0).toFixed(2)} of ${money(cap)} ${currency ?? "USD"}`
-  const left = cap === null && amount !== null ? `${currency === null ? money(amount) : `${amount.toFixed(2)} ${currency}`} left` : undefined
+  const { amount, cap, currency, left_percent, read_at, resets_at, source } = one
+  const spent = source !== "counted" || amount === null ? undefined
+    : cap === null ? `${amount.toFixed(2)} ${currency ?? "USD"} spent` : `${amount.toFixed(2)} of ${money(cap)} ${currency ?? "USD"}`
+  const balance = source !== "counted" && amount !== null ? `${currency === null ? money(amount) : `${amount.toFixed(2)} ${currency}`} left` : undefined
   return {
     window: one.window,
-    used: used_percent === null ? (isKnown ? "-" : "?") : `${Math.round(used_percent)}%`,
-    resets: left ?? (resets_at === null ? "-" : resetText(resets_at, now, zone)),
+    left: left_percent === null ? (amount === null ? "?" : "-") : `${Math.round(left_percent)}%`,
+    resets: balance ?? (resets_at === null ? "-" : resetText(resets_at, now, zone)),
     read: source === "counted" ? "counted" : read_at === null ? "-" : agoText(read_at, now),
     more: spent
   }
 }
 
-const usedBy = ({ roles, waiting }: UsedNow) =>
-  [roles.map(({ role, sessions }) => `${role} ${sessions}`).join(", "), waiting === 0 ? "" : `(waiting for quota: ${waiting})`].filter((one) => one !== "").join(" ")
+/** Name each project once, even when several roles share the account. */
+const usedBy = ({ used_by, waiting }: UsedNow) => {
+  const projects = Map.groupBy(used_by, ({ project }) => project)
+  const who = [...projects].map(([name, rows]) => `${name} (${rows.map(({ role }) => role).join(", ")})`).join(", ")
+  return waiting === 0 ? who : `${who} (waiting for quota: ${waiting})`.trim()
+}
 
 export const statusTable = (lines: ReadonlyArray<Line>, now: number, zone: string): string => {
   const windows = lines.filter(isWindow)
@@ -53,11 +57,11 @@ export const statusTable = (lines: ReadonlyArray<Line>, now: number, zone: strin
   const rows = windows.map((one) => {
     const isFirst = !seen.has(one.account)
     seen.add(one.account)
-    const { more, read, resets, used, window } = lineOf(one, now, zone)
+    const { left, more, read, resets, window } = lineOf(one, now, zone)
     const its = uses.get(one.account)
     const last = [more ?? "", isFirst && its !== undefined ? usedBy(its) : ""].filter((text) => text !== "").join(", ")
-    return [isFirst ? one.provider : "", isFirst ? one.account : "", window, used, resets, read, last]
+    return [isFirst ? one.provider : "", isFirst ? one.account : "", its?.window === window ? `${window} *` : window, left, resets, read, last]
   })
   const why = [...new Set(windows.flatMap(({ account, error }) => (error === null ? [] : [`not read: ${account}, ${error}`])))]
-  return [...table([["provider", "account", "window", "used", "resets", "read", "used by"], ...rows]), ...why].join("\n")
+  return [...table([["provider", "account", "window", "left", "resets", "read", "used by"], ...rows]), ...why].join("\n")
 }

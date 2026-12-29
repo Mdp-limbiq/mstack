@@ -14,6 +14,7 @@ import { parseBody } from "../schema/body.ts"
 import { canonical, sha256 } from "../schema/hash.ts"
 import type { BacklogItem } from "../schema/records/backlog.ts"
 import { activeMilestone } from "../schema/records/milestones.ts"
+import { roleRow } from "../schema/records/project.ts"
 import { Records } from "../services/records.ts"
 import type { NewRecord } from "../services/records.ts"
 import { factKey } from "./now.ts"
@@ -61,7 +62,7 @@ export const requestReturns = () => {
   })
 }
 
-const requests = Effect.fnUntraced(function*({ items }: ItemsNow, { waitsForReply, heldBy, lastDone }: Sweep["Service"]) {
+const requests = Effect.fnUntraced(function*(items: ReadonlyArray<BacklogItem>, { waitsForReply, heldBy, lastDone }: Sweep["Service"]) {
   const records = yield* Records
   const taken = (yield* records.list("request")).filter(({ value: { header } }) => header.state === "taken" && header.items.length > 0)
   if (taken.length === 0) return []
@@ -170,8 +171,13 @@ const stalled = Effect.fnUntraced(function*({ active, holdOf, items, open, ready
 /** Retain the record of each occurrence. A withdrawn fact can come back with a fresh attempt. */
 export const restoreFacts = (sweep: Sweep["Service"]) => writeHeld(Effect.gen(function*() {
   const records = yield* Records
-  const now = yield* itemsNow
-  const facts = [...yield* openings(now, sweep), ...yield* requests(now, sweep), ...yield* milestones(now, sweep), ...yield* stalled(now, sweep)]
+  const project = (yield* records.get("project")).value.header
+  const builds = project.lines.some((line) => roleRow(project, "writer", line) !== undefined && roleRow(project, "reviewer", line) !== undefined)
+  // An audit can finish before any line can build. Its request needs no check of what can start on the base.
+  const now = builds ? yield* itemsNow : undefined
+  const facts = now === undefined
+    ? yield* requests((yield* records.list("backlog")).map(({ value }) => value.header), sweep)
+    : [...yield* openings(now, sweep), ...yield* requests(now.items, sweep), ...yield* milestones(now, sweep), ...yield* stalled(now, sweep)]
   const missing = new Map(facts.map((one) => [one.key, one]))
   const counts = new Map<string, number>()
   const writes: NewRecord[] = []

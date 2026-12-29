@@ -15,6 +15,7 @@ export const defaults = Result.getOrThrow(Result.flatMap(
 /** The override was checked with the rest of mstack.yaml in the base. */
 export const settingsOf = ({ settings = {} }: Pick<MstackYaml, "settings">, retention_days = defaults.kept.retention_days): Settings => ({
   duties: { ...defaults.duties, ...settings.duties },
+  accounts: { ...defaults.accounts, ...settings.accounts },
   admission: { ...defaults.admission, ...settings.admission },
   hours: { ...defaults.hours, ...settings.hours },
   kept: { ...defaults.kept, retention_days, ...settings.kept }

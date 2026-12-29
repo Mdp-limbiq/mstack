@@ -23,6 +23,7 @@ import type { Checked, CheckOrder, MergeWithBase, TreeError } from "../services/
 import { settingsOf } from "../settings.ts"
 import { announceAll } from "./announce.ts"
 import { noteNoQuick, noteUnstable } from "./after-run.ts"
+import { checksFor } from "./check-yaml.ts"
 import { differences } from "./folder.ts"
 import { copyPrepared, orUnavailable, prepareFor } from "./prepared.ts"
 import type { PlaceToRun } from "./prepared.ts"
@@ -161,13 +162,16 @@ const make = Effect.gen(function*() {
       yield* files.write(log, "")
       yield* say(`execution policy (if run): ${suite} suite: no sandbox; prepare: ${sandbox === undefined ? "no sandbox" : "dsh sandbox"}`)
       const run: PlaceToRun = { log, portBase: admitted.port_base ?? undefined, used: admitted.used }
-      const prepared = yield* prepareFor(tools, yaml, { ...target, base, of: order.commit, versions: yield* versions }, Effect.succeed(run))
+      const installed = yield* versions
+      // A trial cannot supply the prepared folder of a later official run.
+      const inputs = { ...target, base, of: order.commit, versions: order.own ? { trial: key, installed } : installed }
+      const prepared = yield* prepareFor(tools, yaml, inputs, Effect.succeed(run))
       if (prepared?._tag === "Failed") {
         yield* say(`\`prepare\` failed, so the checks did not run: ${yaml.prepare}`)
         return { ran: prepared.ran, passed: false, changed: [] } satisfies Outcome
       }
       const folder = yield* makeRunFolder(tools, target)
-      if (prepared !== undefined) yield* copyPrepared(files, prepared.folder, folder.clone)
+      if (prepared !== undefined) yield* copyPrepared(files, prepared.folder, folder.clone).pipe(Effect.provideService(Store, store))
       const minutes = yaml.checks.timeout_minutes
       const [ran, problems] = yield* Effect.all([
         runIn({ ...tools, sandbox: undefined }, folder, { ...run, command: yaml.checks[suite]!, minutes }),
@@ -246,7 +250,7 @@ const make = Effect.gen(function*() {
   const twice = Effect.fnUntraced(function*(order: CheckOrder, about: Parameters<typeof attempt>[1]) {
     const admitted = yield* admission.wait({ purpose: "check", class: classOf(order), ...(order.suite === "quick" && { quick: true as const }), ...yield* rankFor(order.commit, order.asked_by) })
     // Before it runs: whoever asks again after a cut finds the result, and nobody would say it then
-    if (order.suite === "full" && about.yaml.checks.quick === undefined) {
+    if (!order.own && order.suite === "full" && about.yaml.checks.quick === undefined) {
       yield* noteNoQuick(store).pipe(Effect.provideService(Records, records), Effect.provideService(Stages, stages), Effect.catch((error) => Effect.logWarning(`that there are no quick checks was not said: ${error.message}`)))
     }
     // It runs once more by itself before anybody is told. When the first try was of a run that was cut, this is that one more
@@ -254,7 +258,7 @@ const make = Effect.gen(function*() {
     const first = left === undefined ? yield* attempt(order, about, admitted) : undefined
     const failed = left ?? (first?.row.state === "failed" ? first.row : undefined)
     const { changed, row } = first !== undefined && failed === undefined ? first : yield* attempt(order, about, admitted)
-    yield* lookBack(order, row.state === "passed" ? failed : undefined)
+    if (!order.own) yield* lookBack(order, row.state === "passed" ? failed : undefined)
     if (changed.length > 0) return yield* changedFiles(changed)
     return yield* answer(row, false, about.yaml)
   })
@@ -268,17 +272,18 @@ const make = Effect.gen(function*() {
 
   const run = Effect.fnUntraced(function*(order: CheckOrder) {
     const { suite } = order
-    const yaml = yield* records.mstackYaml()
     const merged = yield* merge(order)
     const aboutBase = suite === "full" && order.merged !== true
     if (merged._tag === "Conflict") {
       const [first = "", ...rest] = merged.files
-      yield* noteBase(order.commit, { full_key: null, conflict: { base: merged.base, files: [first, ...rest] } })
+      if (!order.own) yield* noteBase(order.commit, { full_key: null, conflict: { base: merged.base, files: [first, ...rest] } })
       return merged satisfies Checked
     }
     const { base } = merged
-    const key = yield* tree.key(merged.tree, suite)
-    if (aboutBase) yield* noteBase(order.commit, { full_key: key, conflict: null })
+    const selected = yield* checksFor({ git, project, records }, order.commit, order)
+    const { yaml } = selected
+    const key = yield* tree.key(merged.tree, suite, selected)
+    if (aboutBase && !order.own) yield* noteBase(order.commit, { full_key: key, conflict: null })
     const target: Target = aboutBase
       ? { _tag: "Merged", parents: [base, order.commit], tree: merged.tree }
       : { _tag: "Commit", commit: order.commit, tree: merged.tree }
@@ -320,7 +325,7 @@ const make = Effect.gen(function*() {
   })
 
   const prepared = Effect.fnUntraced(function*(commit: Commit) {
-    const yaml = yield* records.mstackYaml()
+    const { yaml } = yield* checksFor({ git, project, records }, commit)
     if (yaml.prepare === undefined) return undefined
     const base = yield* tree.base
     const log = join(logs, `prepare-${randomUUID().slice(0, 8)}.log`)

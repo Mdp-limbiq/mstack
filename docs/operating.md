@@ -42,7 +42,9 @@ settings:                        # optional. Give only the values this project c
 
 A check runs through `sh -c` in a clean clone, with its own `HOME`, temporary folder and ports (`MSTACK_PORT_BASE`, ten in a row). Exit 0 is a pass and anything else a failure. mstack does not say what a project checks.
 
-The commands that check a change are the ones of the base version of `mstack.yaml`. An edit of `mstack.yaml` or of anything in `judges` puts a question in the list of its reviewer.
+Checks use the base version of `mstack.yaml`. While `checks.full` is exactly the failing placeholder from `init`, a change that only edits the root `mstack.yaml` and replaces that placeholder uses its own preparation, commands and timeout. An edit of `mstack.yaml` or of anything in `judges` puts a question in the list of its reviewer.
+
+`mstack check --own [commit]` tries the commands in that commit’s `mstack.yaml`. Its result never counts for merge.
 
 **Settings that no longer exist.** `checks.slots` in `mstack.yaml`, `limits.review_rounds` and `roles.<role>.after_two_failures` in `project.yaml`, and `no_product` in a change are read and ignored, and `mstack setup` names each one that is still written. `merge.with: command` (and `merge.command`) is refused when the file is read, and the refusal says what to remove: changes are merged by the queue.
 
@@ -142,7 +144,7 @@ Cleanup uses the existing `retention_days` in `project.yaml` unless this project
 - A researcher: `research answer`. An architect: `architecture submit`, `architecture read`, `research ask`, `product ask`. The product role: `product answer`, `research ask`. The operator: `runbook report`.
 
 **Every role**
-- `send`, `pending give`, `pending done`, `pending drop`, `pending list`, `record get`, `record list`, `record put`, `status`, `account status`, `brief`.
+- `send`, `pending give`, `pending later`, `pending done`, `pending drop`, `pending list`, `record get`, `record list`, `record put`, `status`, `account status`, `brief`.
 
 **Only the supervisor**
 - `merge`: it queues a change whose review and checks passed and runs the queue. No role approves a change.

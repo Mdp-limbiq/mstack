@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer } from "effect"
 import { chmodSync, utimesSync } from "node:fs"
 import { join } from "node:path"
+import { architectureFile } from "../core/guidance/fixtures/facturas.ts"
 import { Address } from "../core/schema/address.ts"
 import { Unavailable } from "../core/schema/errors.ts"
 import { ChangeName, Commit, Positive, Text, Uuid } from "../core/schema/ids.ts"
@@ -218,7 +219,10 @@ describe("a tree that fails never reaches the base", () => {
     ...two,
     level: "experiment",
     mstackYaml: { ...counted, danger: ["b.txt"] },
-    recordFiles: { ...two.recordFiles, ...recordsOf("names", { item: "WEB-003" }), ...recordsOf("rates", { item: "WEB-004" }) }
+    recordFiles: {
+      ...two.recordFiles, ...recordsOf("names", { item: "WEB-003" }), ...recordsOf("rates", { item: "WEB-004" }),
+      ...architectureFile("2026-12-20-sums", { state: "decided", items: ["WEB-002"] })
+    }
   }, Effect.gen(function*() {
     yield* approved("names", { "c.txt": "delete every account of the client" }, { item: null })
     yield* approved("rates", { "d.txt": "d" }, { item: null })
@@ -234,7 +238,8 @@ describe("a tree that fails never reaches the base", () => {
   shopTest("at the level experiment, an infrastructure path takes the full checks also when a later change of the batch takes it away", {
     ...two,
     level: "experiment",
-    mstackYaml: { ...counted, danger_infrastructure: ["b.txt"] }
+    mstackYaml: { ...counted, danger_infrastructure: ["b.txt"] },
+    recordFiles: { ...two.recordFiles, ...architectureFile("2026-12-20-dates", { state: "decided", items: ["WEB-001"] }) }
   }, Effect.gen(function*() {
     const shop = yield* Shop
     yield* approved("dates", { "b.txt": "b" })

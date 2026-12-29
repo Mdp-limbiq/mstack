@@ -5,6 +5,7 @@ import { Place } from "../../core/program/place.ts"
 import type { Project } from "../../core/program/place.ts"
 import { Misused, Refused, Unavailable } from "../../core/schema/errors.ts"
 import { Files, Platform } from "../../core/services/platform.ts"
+import { inNpx } from "./here.ts"
 import { hooksNow, tools, writeHooks } from "./hooks.ts"
 import type { FileToWrite } from "./hooks.ts"
 import { Installed } from "./installed.ts"
@@ -142,6 +143,7 @@ export const keepThisRelease = Effect.gen(function*() {
 export const install = Effect.fnUntraced(function*(hostKey?: string) {
   const { mstackHome } = yield* Place
   const { release } = yield* Installed
+  if (inNpx(release.program)) return yield* new Misused({ says: (yield* texts).mstack.npx(release.version) })
   const receipt = yield* readReceipt
   const before = receipt?.release ?? ""
   // It would bring the stores to another version with no copy of them, and only for this project

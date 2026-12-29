@@ -46,6 +46,7 @@ const setup = {
     there: (version: string): string => `El comando mstack abre esta versión, la ${version}.`,
     other: (path: string): string => `El comando mstack abre otra instalación, ${path}, y los hooks del chat usarían esa.`,
     missing: "No hay un comando mstack en el PATH, y los hooks del chat lo llaman por su nombre.",
+    npx: (version: string): string => `Los servicios no pueden usar la copia temporal de npx. Instala el paquete con \`npm install -g mstack-${version}.tgz\` y luego ejecuta \`mstack setup --install\`.`,
     install: (version: string): string => `npm install -g mstack-${version}.tgz, desde la carpeta donde está ese archivo`,
     upgrade: "mstack setup --upgrade, con la versión nueva"
   },
@@ -168,6 +169,7 @@ const setup = {
     keepsProjects: (names: ReadonlyArray<string>): string => `Los hooks y el servicio de avisos se quedan, porque los usan otros proyectos: ${names.join(", ")}.`
   },
   upgrade: {
+    noPath: "No se encontró mstack en el PATH después de la instalación. Añade `$(npm config get prefix)/bin` al PATH y vuelve a ejecutar la actualización.",
     copied: (folder: string): string => `Antes de cambiar nada se copiaron los datos de los proyectos y del computador en ${folder}.`,
     done: (from: string, to: string): string => from === to ? `Se instaló de nuevo la ${to}.` : `Se pasó de la ${from} a la ${to}.`,
     cut: (from: string, to: string): string => `El paso de la ${from} a la ${to} se cortó antes de terminar. Los datos de los proyectos pueden haber quedado en cualquiera de las dos.`,

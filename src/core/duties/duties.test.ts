@@ -239,6 +239,46 @@ describe("the duties of a change", () => {
       }
     }))))
 
+  const blocked = item("WEB-001", { state: "blocked", blocked_by: "The upstream change has to merge first." })
+  for (const [kind, stage] of [["write", change("writing")], ["review", change("reviewing", { last: submission })]] as const) {
+    it.effect(`${kind} waits for the CTO while its item is blocked and resumes when it reopens`, () =>
+      Effect.gen(function*() {
+        yield* open("dates", { item: "WEB-001" })
+        const duty = yield* only(kind)
+        expect(duty).toMatchObject({ waits_for: "cto", passed_to: null })
+        yield* (yield* Store).transaction((tx) => keepWait(tx, duty, duty.waits_for))
+
+        const records = yield* Records
+        const { value } = yield* records.get("backlog", "WEB-001")
+        const header = { ...value.header, state: "open" as const, blocked_by: null }
+        yield* records.write({ by: lineCto, message: "Unblocked", records: [
+          { kind: "backlog", id: header.id, rev: header.rev, value: { ...value, header } }
+        ] })
+        expect(yield* only(kind)).toMatchObject({ id: duty.id, revision: duty.revision, waits_for: null, passed_to: null })
+      }).pipe(Effect.provide(world({ files: blocked, changes: [stage] }))))
+  }
+
+  it.effect("write still waits for the owner when an asked decision blocks its item", () =>
+    Effect.gen(function*() {
+      yield* open("dates", { item: "WEB-001" })
+      expect(yield* only("write")).toMatchObject({ waits_for: "owner" })
+    }).pipe(Effect.provide(world({
+      changes: [change("writing")],
+      files: {
+        ...decision("2026-12-23-color", "asked", ["WEB-001"]),
+        ...item("WEB-001", { state: "blocked", blocked_by: "2026-12-23-color" })
+      }
+    }))))
+
+  it.effect("the CTO still owes resolution of a stopped review while its item is blocked", () =>
+    Effect.gen(function*() {
+      yield* open("dates", { item: "WEB-001" })
+      expect(yield* only("resolve-review")).toMatchObject({ address: lineCto, waits_for: null })
+    }).pipe(Effect.provide(world({
+      files: blocked,
+      changes: [change("writing", { last: submission, reviewResolution: { state: "held", at: at(2), canRule: true, round: 2 } })]
+    }))))
+
   const causes: Readonly<Record<string, readonly [Partial<ChangeFacts>, string]>> = {
     "the quick checks": [{ quick: "failed" }, "its checks failed"],
     "the full checks": [{ full: "failed", reviews: reviewed("passed") }, "its checks failed"],
@@ -632,6 +672,53 @@ function projectWith(over: object) {
     ...over
   })
 }
+
+describe("the facts of an adoption", () => {
+  const audit = "2026-12-23-audit"
+  const files = {
+    "project.yaml": projectWith({ roles: { "general-cto": role, architect: role, "infrastructure-cto": role } }),
+    ...request(audit, "taken", ["WEB-001"]),
+    ...item("WEB-001", { state: "done", request: audit })
+  }
+  const cases = [
+    ["an item ready to open", item("WEB-002", { opens: "cto" }), lineCto, "There is room on web"],
+    ["a completed milestone", {}, cto, "At the end of the milestone m1"],
+    ["a stalled milestone", item("WEB-002", { state: "blocked", blocked_by: "Waiting for a clock" }), cto, "Nothing can start in milestone m1"]
+  ] as const
+  for (const [what, extra, address, text] of cases) {
+    it.effect(`only the audit request is due until one line can build, even with ${what}`, () =>
+      Effect.gen(function*() {
+        const records = yield* Records
+        const { value } = yield* records.get("project")
+        const { roles } = value.header
+        const row = Object.values(roles)[0]!
+        const team = (rev: number, rows: Readonly<Record<string, typeof row>>) => records.write({
+          by: "owner", message: "Choose the team", records: [
+            { kind: "project", id: "", rev, value: { ...value, header: { ...value.header, roles: { ...roles, ...rows } } } }
+          ]
+        })
+        const end = yield* only("pending")
+        expect(end).toMatchObject({ address: cto, says: expect.stringContaining(`Check the end of the request ${audit}`) })
+        expect(yield* records.list("pending")).toHaveLength(1)
+
+        const reviewer = { ...row, model: "model-b" }
+        yield* team(1, { "writer/infrastructure": row, "reviewer/web": reviewer })
+        expect(yield* factsOwed).toEqual([end])
+        // One line is enough for the whole project, even for items on web.
+        yield* team(2, { "writer/infrastructure": row, reviewer })
+        const work = yield* factsOwed
+        expect(work).toContainEqual(end)
+        const others = work.filter(({ id }) => id !== end.id)
+        expect(others).toMatchObject([{ address, says: expect.stringContaining(text) }])
+
+        yield* team(3, {})
+        expect(yield* factsOwed).toEqual([end])
+        expect(yield* (yield* Duties).holds(others[0]!)).toBe(false)
+        const withdrawn = (yield* records.list("pending")).filter(({ value }) => value.header.state === "dropped")
+        expect(withdrawn).toMatchObject([{ value: { header: { closed: { by: "supervisor" } } } }])
+      }).pipe(Effect.provide(world({ files: { ...files, ...extra } }))))
+  }
+})
 
 describe("an item that could start", () => {
   it.effect("is nobody's when it opens by itself", () =>

@@ -46,7 +46,7 @@ describe("the guides as skills of dsh", () => {
 
   it("shows a writer the ones of all its work", async () => {
     const names = (await (await skillsOf("writer")).list({})).map((one) => one.name)
-    assert.deepStrictEqual(names, ["engineering", "feature", "fix", "module-shape", "owner", "reshape", "speed", "typescript", "understand", "writing"])
+    assert.deepStrictEqual(names, ["checks", "engineering", "feature", "fix", "module-shape", "owner", "reshape", "speed", "typescript", "understand", "writing"])
   })
 
   it("gives the product role its guide, that a CTO does not have", async () => {

@@ -14,6 +14,7 @@ export const AccountWindow = Schema.Struct({
   window: Text,
   minutes: maybe(Schema.Int),
   used_percent: maybe(Finite),
+  left_percent: maybe(Finite),
   amount: maybe(Finite),
   cap: maybe(Finite),
   currency: maybe(Text),
@@ -26,6 +27,10 @@ export const AccountWindow = Schema.Struct({
 export const AccountNow = Schema.Struct({
   account: AccountId,
   state: Schema.Literals(["open", "spent", "unknown"]),
+  window: maybe(Text),
+  left_percent: maybe(Finite),
+  resets_at: maybe(Time),
+  used_by: Schema.Array(Schema.Struct({ project: Text, role: Text })),
   roles: Schema.Array(Schema.Struct({ role: Text, sessions: Schema.Int })),
   waiting: Schema.Int
 })
@@ -39,7 +44,7 @@ export const accountStatus = contract({
       input: {
         provider: argument.optional(ProviderId, "Only this provider"),
         account: argument.optional(AccountId, "Only this account of it"),
-        all: option.flag("Of all the projects of the computer"),
+        all: option.flag("Every account on this computer, as when outside a project"),
         fresh: option.flag("Asks for a reading now, and waits for it up to 15 seconds")
       },
       output: Schema.Union([AccountWindow, AccountNow]),

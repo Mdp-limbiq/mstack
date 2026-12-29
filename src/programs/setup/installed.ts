@@ -4,7 +4,7 @@ import { assetPath } from "../../core/program/assets.ts"
 import { version } from "../../core/program/version.ts"
 import { Unavailable } from "../../core/schema/errors.ts"
 import { Files } from "../../core/services/platform.ts"
-import { whichHere } from "./here.ts"
+import { foldersOfPath, inNpx, shellFolder, whichHere } from "./here.ts"
 
 /** One release of mstack, in its folder. */
 export interface Release {
@@ -43,9 +43,10 @@ export const layerInstalled = Layer.effect(Installed, Effect.gen(function*() {
 /** The release that `mstack` runs in a shell, and the hooks with it. Undefined when the PATH has none. */
 export const releaseOfPath = Effect.gen(function*() {
   const files = yield* Files
-  const found = yield* whichHere("mstack")
+  const found = yield* whichHere("mstack", (yield* foldersOfPath).filter(shellFolder))
   if (found === undefined) return undefined
   const root = dirname(dirname(yield* files.real(found)))
+  if (inNpx(root)) return undefined
   const text = yield* files.readIfThere(join(root, "package.json"))
   const read = yield* Effect.try({
     try: () => JSON.parse(text ?? "null") as { readonly name?: unknown; readonly version?: unknown } | null,

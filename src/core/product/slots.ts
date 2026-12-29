@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { fact, written } from "../guidance/known.ts"
 import type { Known } from "../guidance/known.ts"
 import { nowOf } from "../guidance/now.ts"
+import { ownerSlots } from "../guidance/owner-slots.ts"
 import type { Slots } from "../guidance/template.ts"
 import { code, cut, entriesFor, inline } from "../guidance/words.ts"
 import { milestoneTitle } from "../owner/titles.ts"
@@ -75,6 +76,7 @@ export const productSlots = Effect.fnUntraced(function*(known: Known, id: DatedI
     "project.name": known.slots["project.name"],
     "project.tools": known.slots["project.tools"],
     "project.instructions": yield* known.instructions,
+    ...yield* ownerSlots(known),
     "project.goal": known.slots["project.goal"],
     "project.reality_test": known.slots["project.reality_test"],
     asked_by: fact(value.header.asked_by, path),

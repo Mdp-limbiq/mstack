@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Layer } from "effect"
 import { chmodSync } from "node:fs"
+import { architectureFile, at, base, changeFile } from "../guidance/fixtures/facturas.ts"
 import { Address } from "../schema/address.ts"
 import { Refused } from "../schema/errors.ts"
 import { Files } from "../services/platform.ts"
@@ -51,6 +52,21 @@ const merged = Effect.fnUntraced(function*(name = "late") {
 })
 
 describe("open", () => {
+  it.effect("opens on a danger path with a decided architecture even with `--no-architecture`", () =>
+    Effect.gen(function*() {
+      yield* openChange("late", { touches: ["src/money/pay.ts"], no_architecture: true, why_no_architecture: "It is one word" })
+      expect((yield* (yield* Records).get("change", "late")).value.header).toMatchObject({ architecture: "2026-12-23-dates", no_architecture: "It is one word" })
+    }).pipe(Effect.provide(withFiles(
+      architectureFile("2026-12-23-dates", { state: "decided", items: ["WEB-001"] }),
+      { records: { mstackYaml: { danger: ["src/money/"] } } }
+    ))))
+
+  it.effect("keeps the reason for `--no-architecture` outside danger paths", () =>
+    Effect.gen(function*() {
+      yield* openChange("late", { touches: ["src/dates.txt"], no_architecture: true, why_no_architecture: "It is one word" })
+      expect((yield* (yield* Records).get("change", "late")).value.header).toMatchObject({ architecture: null, no_architecture: "It is one word" })
+    }).pipe(Effect.provide(team({ records: { files: someItems, mstackYaml: { danger: ["src/money/"] } } }))))
+
   it.effect("writes the record, the row, the event and the clone, and leaves no intent", () =>
     Effect.gen(function*() {
       const { workspace } = yield* openChange("late", { touches: ["./src/dates.txt"], goal: "Another goal" })
@@ -143,8 +159,10 @@ describe("open refuses", () => {
     Effect.gen(function*() {
       const given = { touches: ["src/money/pay.ts"] }
       expect(yield* refusal(openChange("late", given))).toBe("architecture-due")
-      yield* openChange("late", { ...given, no_architecture: true, why_no_architecture: "It is one word" })
-      expect((yield* (yield* Records).get("change", "late")).value.header).toMatchObject({ architecture: null, no_architecture: "It is one word" })
+      expect(yield* Effect.flip(openChange("late", { ...given, no_architecture: true, why_no_architecture: "It is one word" }))).toMatchObject({
+        rule: "architecture-due",
+        satisfy: expect.stringMatching(/--no-architecture.*architecture_ask/)
+      })
     }).pipe(Effect.provide(team({ records: { files: someItems, mstackYaml: { danger: ["src/money/"] } } }))))
 
   it.effect.each(["src//money/pay.ts", "src/./money/pay.ts", "**/pay.ts", "src/*/pay.ts"])("danger with no architecture, written as %s", (path) =>
@@ -434,6 +452,16 @@ describe("open --self --replaces", () => {
 })
 
 describe("open --undo", () => {
+  it.effect("undoes a merged change on a danger path without an architecture", () =>
+    Effect.gen(function*() {
+      yield* as(cto, open, { name: "undo-late", undo: "late" })
+      const { value: { header } } = yield* (yield* Records).get("change", "undo-late")
+      expect(header).toMatchObject({ outcome: "open", touches: ["src/dates.txt"], architecture: null, no_architecture: "It takes out `late` and brings nothing new." })
+    }).pipe(Effect.provide(withFiles(changeFile("late", {
+      item: "WEB-001", touches: ["src/dates.txt"], no_architecture: "It is one word", outcome: "merged",
+      merged: { at: at("10:00"), commit: base, reviewed_commit: base, rounds: 1, batch: null }
+    }), { records: { mstackYaml: { danger: ["src/"] } } }))))
+
   it.effect("is a change of its own, that says what it takes out", () =>
     Effect.gen(function*() {
       const commit = yield* merged()

@@ -35,6 +35,10 @@ const readKeys = (its: Form, text: string) =>
     const mine = now(its.input).filter(([, one]) => one.shape === "key" || one.shape === "header").map(([key]) => key)
     const strange = Object.keys(value).filter((key) => !mine.includes(key))
     if (strange.length > 0) {
+      const prose = strange.find((key) => its.input[key]?.shape === "prose")
+      if (prose !== undefined) {
+        return yield* new Misused({ says: `\`${prose}\` is not a YAML key. Put the text as it is after the second \`---\`` })
+      }
       return yield* new Misused({ says: `standard input has ${strange.join(", ")}. It takes: ${mine.join(", ")}` })
     }
     return value as Record<string, unknown>

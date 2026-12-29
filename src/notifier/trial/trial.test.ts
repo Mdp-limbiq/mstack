@@ -212,6 +212,9 @@ describe("a trial from end to end, with the real store", () => {
     const notifier = spawn(trial.mstack, ["notifier"], { cwd: trial.root, env, stdio: "ignore" })
     const stopped = new Promise<unknown>((done) => notifier.on("exit", done))
     try {
+      // A wake on the queue proves that the notifier has its lease before Claude waits.
+      run("say", "codex")
+      while (!existsSync(join(root, "codex"))) await new Promise((done) => setTimeout(done, 100))
       const first = wait()
       await new Promise<void>((done) => {
         const look = setInterval(() => {
@@ -235,8 +238,6 @@ describe("a trial from end to end, with the real store", () => {
       run("say", "claude")
       expect((await Promise.all([second, third])).sort()).toEqual(["0 mstack: replaced. Do nothing.", `0 ${wakeLine}`])
 
-      run("say", "codex")
-      while (!existsSync(join(root, "codex"))) await new Promise((done) => setTimeout(done, 100))
       expect(readFileSync(join(root, "codex"), "utf8")).toBe(`${env["HOME"]} queue --thread codex-1 --message ${wakeLine}\n`)
     } finally {
       notifier.kill("SIGTERM")

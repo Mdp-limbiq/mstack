@@ -31,12 +31,18 @@ export type Account = typeof Account.Type
 export const Pool = Schema.Struct({ account: AccountId, projects: Schema.Union([Schema.Literal("all"), Schema.Array(ProjectName)]) })
 export type Pool = typeof Pool.Type
 
+export const Lift = Schema.Struct({ words: Text, day: Day })
+
 export const Accounts = Schema.Struct({
   format: Format,
   accounts: Schema.Array(Account),
   pools: Schema.Record(PoolId, Pool),
   /** What the owner switched by hand. For that project and provider it wins over the pool. */
-  used: Schema.optionalKey(Schema.Record(ProjectName, Schema.Record(ProviderId, AccountId)))
+  used: Schema.optionalKey(Schema.Record(ProjectName, Schema.Record(ProviderId, AccountId))),
+  /** A choice for just one pool wins over the choice for its provider. */
+  by_pool: Schema.optionalKey(Schema.Record(ProjectName, Schema.Record(PoolId, AccountId))),
+  /** Providers for which the owner lifted the limit on accounts working at once. */
+  several: Schema.optionalKey(Schema.Record(ProviderId, Lift))
 })
 export type Accounts = typeof Accounts.Type
 
@@ -55,14 +61,23 @@ export const accountsRules: ReadonlyArray<Rule<Accounts>> = [
   },
   {
     id: "account-known",
-    satisfy: "Name an account of `accounts`, and in `used` one of that provider",
+    satisfy: "Name a known account of the provider or pool, and in `several` a provider of an account",
     broken: (file) => [
       ...Object.entries(file.pools).flatMap(([pool, { account }]) => when(accountOf(file, account) === undefined, `the pool ${pool} names ${account}, that does not exist`)),
       ...Object.entries(file.used ?? {}).flatMap(([project, byProvider]) =>
         Object.entries(byProvider).flatMap(([provider, account]) =>
           when(accountOf(file, account)?.provider !== provider, `${project} uses ${account} for ${provider}, and that provider has no such account`)
         )
-      )
+      ),
+      ...Object.entries(file.by_pool ?? {}).flatMap(([project, byPool]) =>
+        Object.entries(byPool).flatMap(([pool, account]) => {
+          const base = file.pools[pool as PoolId]
+          return when(base === undefined || accountOf(file, account)?.provider !== accountOf(file, base.account)?.provider,
+            `${project} needs an account of the provider of pool ${pool}, and names ${account}`)
+        })
+      ),
+      ...Object.keys(file.several ?? {}).flatMap((provider) =>
+        when(!file.accounts.some((one) => one.provider === provider), `there is no account of ${provider} for the lift in several`))
     ]
   }
 ]

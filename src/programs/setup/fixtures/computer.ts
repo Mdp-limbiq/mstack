@@ -65,8 +65,7 @@ export const makeComputer = Effect.fnUntraced(function*({ broken = [], changesSt
   const bin = join(root, "bin")
   mkdirSync(home)
 
-  const releaseOf = (version: string) => {
-    const at = join(root, "releases", version)
+  const releaseOf = (version: string, at = join(root, "releases", version)) => {
     return { version, root: at, program: join(at, "dist", "mstack.mjs") }
   }
   /** One is in the disk: npm has to find it. */
@@ -74,13 +73,15 @@ export const makeComputer = Effect.fnUntraced(function*({ broken = [], changesSt
     const release = releaseOf(version)
     script(release.program, "exit 0")
     writeFileSync(join(release.root, "package.json"), JSON.stringify({ name: "mstack", version }))
+    // Even a copy packed from the npx cache installs at the prefix.
+    writeFileSync(join(release.root, "installed"), release.root + "\n")
     return release
   }
   const link = `/bin/ln -sfn "$to/dist/mstack.mjs" '${bin}/mstack'`
   script(join(bin, "npm"), `echo "$@" >> '${root}/npm.log'
 case "$1" in
   --version) echo 12.0.0 ;;
-  pack) echo "$2" > "$4/mstack.tgz" ;;
+  pack) /bin/cat "$2/installed" > "$4/mstack.tgz" ;;
   install)
     if [ -x '${root}/on-install' ]; then '${root}/on-install' || exit $?; fi
     read -r to < "$3"; ${link} ;;
@@ -157,7 +158,7 @@ esac`)
   /** `mstack setup`, of one release and from one folder. */
   const run = (
     flags: { readonly install?: true; readonly upgrade?: true; readonly remove?: true } = {},
-    { caller = { _tag: "Owner", inputIsTerminal: true }, folder = known[0]?.path ?? home, given = {}, node = join(bin, "node"), path = bin, project, version = "2.0.0" }: {
+    { caller = { _tag: "Owner", inputIsTerminal: true }, folder = known[0]?.path ?? home, given = {}, node = join(bin, "node"), path = bin, project, releaseRoot, version = "2.0.0" }: {
       readonly caller?: Caller
       readonly folder?: string
       /** More of what it takes. */
@@ -167,6 +168,7 @@ esac`)
       /** The PATH of who calls. */
       readonly path?: string
       readonly project?: string
+      readonly releaseRoot?: string
       readonly version?: string
     } = {}
   ) => {
@@ -176,7 +178,7 @@ esac`)
         Layer.succeedContext(mac),
         layerSystem,
         ownerText("es"),
-        Layer.succeed(Installed, { release: releaseOf(version), nodeVersion, node }),
+        Layer.succeed(Installed, { release: releaseOf(version, releaseRoot), nodeVersion, node }),
         Layer.succeed(Isolation, {
           attempt: (where, prints = []) =>
             Effect.sync(() => {

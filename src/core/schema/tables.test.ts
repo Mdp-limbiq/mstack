@@ -90,6 +90,7 @@ describe("stored tables", () => {
       waiting: "project purpose class since",
       account_state: "account state places resets_at next_try_at seen_at ask_at",
       account_window: "account window minutes used_percent amount currency resets_at read_at source error",
+      account_low: "project account window resets_at read_at sent",
       call: "request_id program version input_hash exit_code seconds failure output at",
       failure: "fingerprint program version class frames first_at last_at count",
       salt: "name value at",

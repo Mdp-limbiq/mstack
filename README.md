@@ -1,4 +1,4 @@
-# mstack 2.0
+# mstack
 
 A team of agents that carries a project from what its owner asked to a result that holds, while the owner talks to one chat. It runs on DeepSeek Harness (dsh).
 
@@ -13,7 +13,7 @@ It asks for Node `^24.22.3 || >=26.13.1`, on macOS or Linux.
 npm ci
 npm run build
 npm pack
-npm install -g ./mstack-2.0.3.tgz
+npm install -g ./mstack-3.0.5.tgz
 mstack setup
 ```
 

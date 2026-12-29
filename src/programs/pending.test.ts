@@ -12,6 +12,7 @@ import { layerDuties } from "../core/duties/index.ts"
 import { architectureFile, itemFile, requestFile, researchFile } from "../core/guidance/fixtures/facturas.ts"
 import { nights, runbookFile } from "../core/operators/fixtures/nights.ts"
 import { teamMessages } from "../core/owner/team.ts"
+import { waitingDuties } from "../core/owner/waits.ts"
 import { subjectOf } from "../core/pending/now.ts"
 import type { Caller } from "../core/program/caller.ts"
 import { runTool } from "../core/program/tool.ts"
@@ -40,6 +41,7 @@ import pending from "./pending.ts"
 import request from "./request.ts"
 import review from "./review.ts"
 import send from "./send.ts"
+import status from "./status.ts"
 
 const mostAttempts = defaults.duties.attempts
 
@@ -224,6 +226,68 @@ describe("pending", () => {
       expect(yield* Effect.fromResult(readMessageBody("pending", body))).toEqual({ pending: id, text, by, about })
     }).pipe(Effect.provide(team().layer)))
 
+  it.effect("the holder puts off a pending and owes it again at the hour", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const { id } = yield* give(cto, lineCto)
+      expect(yield* owed).toMatchObject([{ who: lineCto }])
+      const by = Time.make("2026-12-23T13:00:00Z")
+      const caller = { _tag: "Role", role: "line-cto", address: lineCto, session: "s" } as const
+      const tool = { caller, word: "later", given: { id, by, text: "Waiting for the owner.\n" }, requestId: Uuid.make(randomUUID()) }
+      const answer = yield* runTool(pending, tool)
+      expect(answer.code).toBe(0)
+      expect(JSON.parse(answer.text)).toEqual({ id, state: "open", by })
+      expect(yield* runTool(pending, tool)).toEqual(answer)
+      expect(yield* list(lineCto)).toMatchObject([
+        { id, rev: 2, state: "open", by, closed: null, text: `${text}\n\n${someDay} ${lineCto}: Waiting for the owner.` }
+      ])
+      yield* pass("59 minutes")
+      expect(yield* owed).toEqual([])
+      yield* giveAll
+      expect(yield* (yield* Store).rows("outbox")).toHaveLength(1)
+      yield* pass("1 minute")
+      expect(yield* owed).toMatchObject([{ who: lineCto, duty: { since: by, attempt: 0 } }])
+    }).pipe(Effect.provide(team().layer)))
+
+  it.effect("the giver can put off a pending without a note and another role cannot", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const { id } = yield* give(cto, lineCto)
+      const by = Time.make("2026-12-23T13:00:00Z")
+      yield* refused(pending.run("later", { id, by }, call(infrastructure)), "not-your-pending")
+      yield* pending.run("later", { id, by }, call(cto))
+      expect(yield* list(cto)).toMatchObject([{ id, rev: 2, by, text, state: "open" }])
+    }).pipe(Effect.provide(team().layer)))
+
+  it.effect("later needs a future UTC time, one safe line if given and an open pending", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const { id } = yield* give(cto, lineCto)
+      const by = Time.make("2026-12-23T13:00:00Z")
+      expect(Schema.is(pending.Input.later)({ id })).toBe(false)
+      expect(Schema.is(pending.Input.later)({ id, by: "2026-12-23T13:00:00" })).toBe(false)
+      for (const at of ["2026-12-23T11:00:00Z", someDay]) {
+        expect(yield* Effect.flip(pending.run("later", { id, by: Time.make(at) }, call(lineCto)))).toMatchObject({ _tag: "Misused" })
+      }
+      yield* refused(pending.run("later", { id, by, text: "two\nlines" }, call(cto)), "one-line")
+      yield* refused(pending.run("later", { id, by, text: "password: abc123456" }, call(cto)), "no-key")
+      expect(yield* (yield* Store).rows("intent")).toHaveLength(1)
+      yield* pending.run("done", { id, text: "Checked" }, call(lineCto))
+      yield* refused(pending.run("later", { id, by }, call(lineCto)), "pending-closed")
+    }).pipe(Effect.provide(team().layer)))
+
+  it.effect("the controller sees only the new reminder when its pending comes due again", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const { id } = yield* give("supervisor", controller)
+      const by = Time.make("2026-12-23T13:00:00Z")
+      yield* pending.run("later", { id, by }, call(controller))
+      expect(yield* teamMessages).toEqual([])
+      yield* pass("1 hour")
+      yield* giveAll
+      expect(yield* teamMessages).toMatchObject([{ row: { kind: "pending", message: (yield* owed)[0]!.id } }])
+    }).pipe(Effect.provide(team().layer)))
+
   it.effect("a retry before supervisor recovery finishes the cut note once on the holder's channel", () =>
     Effect.gen(function*() {
       yield* openChange
@@ -281,7 +345,149 @@ const deliver = Effect.gen(function*() {
   yield* giveAll
 })
 
+/** The holder uses all its turns without finishing the pending. */
+const leaveUndone = Effect.fnUntraced(function*(holder: Address) {
+  yield* giveAll
+  yield* deliver
+  for (let attempt = 0; attempt < mostAttempts; attempt++) {
+    yield* turnEnds(holder, { _tag: "Ended" })
+    yield* giveAll
+  }
+})
+
+/** Read the wait as the controller sees it, with no local account settings. */
+const statusOfPending = (id: string) => Stream.runCollect(status.run("only", { name: subjectOf(id) }, call(controller))).pipe(
+  Effect.provide(Layer.mock(Files)({ readIfThere: () => Effect.succeed(undefined) })),
+  Effect.provide(layerPlatform({ home: "/home" }))
+)
+
 describe("what the supervisor remembers", () => {
+  it.effect("a pending that passed up waits with nobody and returns to its holder with fresh attempts", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const store = yield* Store
+      const { id } = yield* give(controller, cto)
+      yield* deliver
+      for (let attempt = 0; attempt < mostAttempts; attempt++) {
+        yield* turnEnds(cto, { _tag: "Ended" })
+        yield* giveAll
+      }
+      expect(yield* owed).toMatchObject([{ who: controller, duty: { attempt: mostAttempts, passed_to: controller } }])
+      const outbox = store.rows("outbox", {}, { order: ["message"] })
+      const before = yield* outbox
+      const by = Time.make("2026-12-23T13:00:00Z")
+      yield* pending.run("later", { id, by }, call(controller))
+      expect(yield* owed).toEqual([])
+      expect(yield* waitingDuties).toEqual([])
+      expect(yield* teamMessages).toEqual([])
+      yield* giveAll
+      expect(yield* store.rows("duty_state", { passed_to: { not: null } })).toEqual([])
+      expect(yield* outbox).toEqual(before)
+      yield* pass("1 hour")
+      const tasks = yield* owed
+      expect(tasks).toMatchObject([{ who: cto, duty: { since: by, attempt: 0, given: 0, passed_to: null } }])
+      yield* giveAll
+      expect(yield* store.row("outbox", { message: tasks[0]!.id })).toMatchObject({ address: cto, wakes: "yes" })
+    }).pipe(Effect.provide(Layer.mock(Files)({ readIfThere: () => Effect.succeed(undefined) })), Effect.provide(team().layer)))
+
+  it.effect("a pending given again by an older supervisor stays waiting even with a reminder on its way", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const store = yield* Store
+      const { id } = yield* give(controller, cto)
+      yield* leaveUndone(cto)
+      const { duty } = (yield* owed)[0]!
+      const returned = { given: 1, attempt: 0, passed_to: null, waits_for: null }
+      yield* store.transaction((tx) => tx.update("duty_state", { duty: duty.id }, { ...returned, waits_since: null }))
+      const message = yield* (yield* Duties).message({ ...duty, ...returned })
+      yield* store.transaction((tx) => tx.send(message))
+      yield* deliver
+      expect(yield* store.rows("session", { state: "busy" })).toEqual([])
+      expect(yield* statusOfPending(id)).toMatchObject([{ about: "duty", state: "waiting", waits: "cto" }])
+    }).pipe(Effect.provide(team().layer)))
+
+  it.effect("what the owner saw before the bus brought it does not wait in the inbox of the controller", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const store = yield* Store
+      const { id } = yield* give(controller, cto)
+      yield* leaveUndone(cto)
+      const [first] = yield* store.rows("outbox", { kind: "duty.escalated", subject: subjectOf(id) })
+      expect(first).toMatchObject({ address: controller })
+      yield* store.transaction((tx) => tx.remove("inbox", { message: first!.message }))
+      // The chat reads what was sent, so it can show it while the bus is down
+      yield* store.transaction((tx) => tx.insert("shown", { item: `duty/${first!.message}`, text_hash: first!.body_sha256, at: tx.at }))
+      yield* store.transaction((tx) => deliverRow(tx, first!))
+      expect(yield* store.row("inbox", { message: first!.message, address: controller })).toMatchObject({ state: "done" })
+    }).pipe(Effect.provide(team().layer)))
+
+  it.effect("a reply from the controller does not start another escalation until the pending changes", () => {
+    const { layer, goals } = team()
+    return Effect.gen(function*() {
+      yield* setClock()
+      const store = yield* Store
+      const { id } = yield* give(controller, cto)
+      const escalations = store.rows("outbox", { kind: "duty.escalated", subject: subjectOf(id) })
+      yield* leaveUndone(cto)
+      const [first] = yield* escalations
+      expect(first).toMatchObject({ address: controller })
+      yield* send.run("only", { address: cto, reply_to: first!.message, text: "Wait for both clocks" }, call(controller))
+      expect(yield* statusOfPending(id)).toMatchObject([{ about: "duty", state: "waiting", waits: "cto" }])
+      const reply = yield* store.row("outbox", { reply_to: first!.message })
+      yield* store.transaction((tx) => deliverRow(tx, reply!))
+      yield* recover
+      for (let turn = 0; turn < 2 * mostAttempts; turn++) {
+        yield* pass("1 hour")
+        yield* giveAll
+        yield* deliver
+        if (goals.size > 0 || (yield* store.row("session", { address: cto, state: "busy" }))) yield* turnEnds(cto, { _tag: "Ended" })
+      }
+      expect(yield* escalations).toEqual([first])
+      expect(yield* store.rows("outbox", { kind: "pending" })).toHaveLength(1)
+      expect(yield* list(cto)).toMatchObject([{ id, state: "open", rev: 1 }])
+      expect(yield* owed).toMatchObject([{ waits: "cto" }])
+
+      const records = yield* Records
+      const { value } = yield* records.get("pending", id)
+      yield* records.write({ by: controller, message: "Check the third clock", records: [
+        { kind: "pending", id, rev: value.header.rev, value: { ...value, before: "Check all three clocks\n" } }
+      ] })
+      yield* leaveUndone(cto)
+      expect(yield* escalations).toMatchObject([{ address: controller }, { address: controller }])
+      expect(yield* statusOfPending(id)).toMatchObject([{ about: "duty", waits: "cto", owes: controller }])
+      yield* pending.run("done", { id, text: "Compared" }, call(cto))
+      yield* giveAll
+      expect(yield* owed).toEqual([])
+    }).pipe(Effect.provide(layer))
+  })
+
+  for (const from of [cto, lineCto, "supervisor"] as const) {
+    it.effect(`the pending from ${from} gives the general CTO one message and no reminder`, () => {
+      const { layer, goals } = team()
+      return Effect.gen(function*() {
+        yield* setClock()
+        const store = yield* Store
+        const { id } = yield* give(from, lineCto)
+        yield* leaveUndone(lineCto)
+        const escalations = store.rows("outbox", { kind: "duty.escalated", subject: subjectOf(id) })
+        const [first] = yield* escalations
+        expect(first).toMatchObject({ address: cto })
+        yield* store.transaction((tx) => deliverRow(tx, first!))
+        yield* giveAll
+        expect(yield* store.row("inbox", { message: first!.message })).toMatchObject({ state: "given" })
+        if (from === cto) yield* recover
+        else yield* turnEnds(cto, { _tag: "Ended" })
+        for (let turn = 0; turn < 2 * mostAttempts; turn++) {
+          yield* giveAll
+          expect(goals.size).toBe(0)
+          expect(yield* store.rows("session", { state: "busy" })).toEqual([])
+        }
+        expect(yield* escalations).toEqual([first])
+        expect(yield* owed).toMatchObject([{ waits: "cto", duty: { attempt: mostAttempts, passed_to: cto } }])
+      }).pipe(Effect.provide(layer))
+    })
+  }
+
   it.effect("a fresh service sees the attempt, a new session gets the rest, and the last attempt passes to the giver", () => {
     const { layer, goals } = team()
     return Effect.gen(function*() {
@@ -634,6 +840,37 @@ describe("a proposal waiting for an answer", () => {
   const slug = DatedId.make(subject)
   const files = architectureFile(subject, { state: "proposed" })
   const deciding = Effect.map(owed, (tasks) => tasks.find(({ who }) => who === lineCto)!)
+
+  it.effect("a proposal put off by its decider is owed from the new hour", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      yield* owed
+      const { id } = (yield* list(lineCto))[0]!
+      const by = Time.make("2026-12-23T13:00:00Z")
+      yield* pending.run("later", { id, by }, call(lineCto))
+      expect(yield* owed).toEqual([])
+      yield* pass("1 hour")
+      expect(yield* deciding).toMatchObject({ duty: { subject: subjectOf(id), since: by, attempt: 0 } })
+    }).pipe(Effect.provide(team(files).layer)))
+
+  it.effect("a reader's report lets the same proposal pass up once more", () =>
+    Effect.gen(function*() {
+      yield* setClock()
+      const store = yield* Store
+      const first = yield* deciding
+      const escalations = store.rows("outbox", { kind: "duty.escalated", subject: first.duty.subject })
+      yield* leaveUndone(lineCto)
+      expect(yield* escalations).toHaveLength(1)
+      const { reader } = yield* one(lineCto, architecture, "read", { slug })
+      expect((yield* deciding).waits).toBe("reply")
+      yield* pass("1 minute")
+      yield* one(reader, review, "only", { architecture: slug, text: "Ready" })
+      expect((yield* deciding).duty.revision).not.toBe(first.duty.revision)
+      yield* leaveUndone(lineCto)
+      yield* recover
+      yield* giveAll
+      expect(yield* escalations).toMatchObject([{ address: cto }, { address: cto }])
+    }).pipe(Effect.provide(team(files).layer)))
 
   for (const waits of ["reply", "owner"] as const) {
     it.effect(`the decider waits for ${waits} without reminders and gets fresh attempts after the last answer`, () => {

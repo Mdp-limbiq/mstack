@@ -3,7 +3,7 @@ import { itemsHeld, planHour, readAccountAt, readHeld } from "../accounts/index.
 import type { Held } from "../accounts/index.ts"
 import { waitsForPlace } from "../admission/sessions.ts"
 import type { Address } from "../schema/address.ts"
-import { idOfPending, stateOf } from "../pending/now.ts"
+import { stillOwed } from "../pending/now.ts"
 import { dutyKinds, parseDutyId } from "../schema/duties.ts"
 import type { DutyParts, WaitsFor } from "../schema/duties.ts"
 import type { AccountId, ChangeName, DatedId, Sha256, Time } from "../schema/ids.ts"
@@ -36,16 +36,13 @@ export interface WaitingDuty extends DutyParts {
 }
 
 /** A row stays when its duty ends, so what it is about says whether it still counts. */
-const stillOpen = Effect.fnUntraced(function*({ kind, subject }: DutyParts) {
+const stillOpen = Effect.fnUntraced(function*({ kind, subject }: DutyParts, since: Time) {
   if (dutyKinds[kind].subject === "change") {
     const change = yield* (yield* Store).row("change", { name: subject as ChangeName })
     return change !== undefined && ["opening", "open"].includes(change.state)
   }
   if (dutyKinds[kind].subject === "product-ask") return (yield* (yield* Records).find("product-ask", subject))?.value.header.state === "asked"
-  if (dutyKinds[kind].subject === "pending") {
-    const found = yield* (yield* Records).find("pending", idOfPending(subject))
-    return found !== undefined && (yield* stateOf(found.value.header)) === "open"
-  }
+  if (dutyKinds[kind].subject === "pending") return yield* stillOwed(subject, since)
   const state = dutyKinds[kind].requestState
   if (state === undefined) return true
   return (yield* (yield* Records).find("request", subject as DatedId))?.value.header.state === state
@@ -78,7 +75,11 @@ export const waitingDuties = Effect.gen(function*() {
   const store = yield* Store
   const now = yield* Clock.currentTimeMillis
   const newest = new Map<string, DutyStateRow>()
-  for (const row of yield* store.rows("duty_state", {}, { order: ["since"] })) newest.set(row.duty, row)
+  for (const row of yield* store.rows("duty_state", {}, { order: ["since"] })) {
+    // Revisions of a pending can share the hour it was given. A wait that ended must not hide the current one.
+    if (row.duty.startsWith("pending:") && row.waits_for === null && row.passed_to === null) continue
+    newest.set(row.duty, row)
+  }
 
   // A retired duty no longer waits, even in an old store
   const rows = [...newest.values()].filter((row) => (row.waits_for !== null || row.passed_to !== null) &&
@@ -89,7 +90,7 @@ export const waitingDuties = Effect.gen(function*() {
   return yield* Effect.forEach(rows, (row) =>
     Effect.gen(function*() {
       const duty = parseDutyId(row.duty)
-      if (!(yield* stillOpen(duty))) return []
+      if (!(yield* stillOpen(duty, row.since))) return []
       // Of one that passed up nobody writes why it waits
       const held = row.waits_for === "limit" || row.passed_to !== null ? table?.heldBy({ ...duty, passed_to: row.passed_to }) : undefined
       const waits_for = held === undefined ? row.waits_for : "limit"

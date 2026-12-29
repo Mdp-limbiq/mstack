@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect"
 import { requestRisk } from "../../architectures/risk.ts"
 import { Refused } from "../../schema/errors.ts"
-import { DatedId, Slug } from "../../schema/ids.ts"
-import type { ChangeName, Suite, TreeKey } from "../../schema/ids.ts"
+import { ChangeName, DatedId, Slug } from "../../schema/ids.ts"
+import type { Suite, TreeKey } from "../../schema/ids.ts"
 import { dangerOf } from "../../schema/records/mstack-yaml.ts"
 import { ctoOfChange } from "../../schema/records/project.ts"
 import { reviewLimit } from "../../schema/records/review.ts"
@@ -26,6 +26,19 @@ export const changedSince = Effect.fnUntraced(function*(project: string, { opene
   return filesOf(yield* (yield* Git).changedFiles(project, opened_base, commit))
 })
 
+/** An undo returns to a state already approved. Only the opening intent says what it undoes. */
+const isUndo = Schema.is(Schema.Struct({ undoes: ChangeName }))
+
+/** A decision can come after the submission, so read it again each time. */
+const needsArchitecture = Effect.fnUntraced(function*(reads: Reads<ProjectTables>, { name, item, kind }: ChangeRow) {
+  // Pages have no item, so no architecture could name them, and handing them over lets nothing else in
+  if (kind === "document") return false
+  const opening = yield* reads.row("intent", { kind: "open", subject: name }, { order: ["-at"] })
+  if (isUndo(opening?.data)) return false
+  return item === null || !(yield* (yield* Records).list("architecture"))
+    .some(({ value: { header } }) => header.state === "decided" && header.items.includes(item))
+})
+
 /** Everything that decides the stage of a change. `reads` is the store, or the transaction that is open. */
 export const readFacts = Effect.fnUntraced(function*(reads: Reads<ProjectTables>, name: ChangeName, filesSince: FilesSince) {
   const change = yield* reads.row("change", { name })
@@ -43,9 +56,11 @@ export const readFacts = Effect.fnUntraced(function*(reads: Reads<ProjectTables>
   // A submission may touch a path that the change did not name when it opened.
   const danger = dangerOf(yaml)
   const plannedDanger = level === "experiment" && change.touches !== "unknown" && thatMeet(change.touches, danger).length > 0
-  const submittedDanger = !highRisk && last !== undefined && danger.length > 0 &&
-    ((level === "experiment" && !plannedDanger) || (change.state === "open" && Object.values(project.roles).some((row) => row.by_danger !== undefined))) &&
-    (yield* filesSince(change, last)).some((file) => danger.some((path) => isInside(file, path)))
+  const inspect = change.state === "open" || (level === "experiment" && !highRisk && !plannedDanger)
+  const files = last === undefined || danger.length === 0 || !inspect ? [] : yield* filesSince(change, last)
+  const touched = danger.filter((path) => files.some((file) => isInside(file, path)))
+  const submittedDanger = touched.length > 0
+  const architectureDue = change.state === "open" && submittedDanger && (yield* needsArchitecture(reads, change)) ? touched : []
   const attemptsOn = (tree_key: TreeKey | null | undefined, suite: Suite) =>
     tree_key == null ? Effect.succeed([]) : reads.rows("check_result", { tree_key, suite }, { order: ["attempt"] })
   const quick = yield* attemptsOn(last?.quick_key, "quick")
@@ -55,6 +70,7 @@ export const readFacts = Effect.fnUntraced(function*(reads: Reads<ProjectTables>
     change,
     highRisk,
     submittedDanger,
+    architectureDue,
     level: level === "experiment" && (highRisk || plannedDanger || submittedDanger) ? "pilot" : level,
     // What a submission was handed over with counts, also when `mstack.yaml` changed after it
     hasQuick: last === undefined ? yaml.checks.quick !== undefined : last.quick_key !== null,

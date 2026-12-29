@@ -534,7 +534,7 @@ describe("mstack send --reply-to", () => {
       expect(yield* store.rows("duty_state", { given: { not: 0 } })).toEqual([])
       const again = yield* from("line-cto/web", to, { reply_to: escalated, text: "with two options" })
       expect(again.code).toBe(0)
-      expect(yield* store.row("duty_state", { duty })).toMatchObject({ given: 1, attempt: 0, waits_for: null, waits_since: null, passed_to: null })
+      expect(yield* store.row("duty_state", { duty })).toMatchObject({ given: 1, attempt: 0, waits_for: "cto", waits_since: new Date(0).toISOString(), passed_to: null })
       expect(yield* store.row("duty_state", { duty: other })).toMatchObject({ given: 0, attempt: 3, passed_to: "line-cto/web" })
       expect((yield* outbox).find(({ message }) => message === again.text)).toMatchObject({ kind: "reply", reply_to: escalated, subject })
       expect((yield* from("line-cto/web", to, { reply_to: escalated })).rule).toBe("no-such-message")

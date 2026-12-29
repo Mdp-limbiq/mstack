@@ -5,6 +5,7 @@ import { pass, setClock } from "../../../test/support/clock.ts"
 import { defaultProject, startingRecords } from "../../../test/support/world.ts"
 import { deliverRow } from "../../bus/deliver.ts"
 import { layerDuties } from "../../core/duties/index.ts"
+import { researchFile } from "../../core/guidance/fixtures/facturas.ts"
 import { Address } from "../../core/schema/address.ts"
 import { printYaml } from "../../core/schema/codec.ts"
 import { dutyId, dutyMessageId } from "../../core/schema/duties.ts"
@@ -17,6 +18,7 @@ import { Store } from "../../core/services/store.ts"
 import { defaults } from "../../core/settings.ts"
 import { itemFile } from "../../core/stages/fixtures/team.ts"
 import { layerStages } from "../../core/stages/index.ts"
+import { AtWork } from "./at-work.ts"
 import { closeEnded } from "./close-ended.ts"
 import { keepEvent } from "./fibers/turns.ts"
 import { announce, arrives, cto, dates, duty, layerUnused, lineCto, openChange, outbox, reviewer, turnEnds, why, world, writer } from "./fixtures/world.ts"
@@ -50,7 +52,7 @@ describe("giving a role what waits for it", () => {
   it.effect("the only line CTO waits for a model, then gets its waiting message in its own session", () => {
     const { "line-cto": row, ...roles } = defaultProject.roles
     const files = { ...startingRecords({ roles }), ...itemFile({ milestone: "m1", opens: "cto" }) }
-    const { asked, layer, said } = world({ opens: true, records: { files } })
+    const { asked, info, layer, said } = world({ opens: true, records: { files } })
     const team = layerDuties.pipe(Layer.provideMerge(layerStages), Layer.provideMerge(Layer.merge(layerUnused, layer)))
     return Effect.gen(function*() {
       yield* setClock()
@@ -59,14 +61,20 @@ describe("giving a role what waits for it", () => {
       expect(tasks).toMatchObject([{ who: lineCto, duty: { kind: "pending" } }])
       const sent = (yield* store.row("outbox", { kind: "pending", message: tasks[0]!.id }))!
       yield* store.transaction((tx) => deliverRow(tx, sent))
-      for (let attempt = 0; attempt < 3; attempt++) {
-        yield* giveAll
-        yield* pass("10 seconds")
+      const { failing, rests } = yield* AtWork
+      for (let passNumber = 0; passNumber < 3; passNumber++) {
+        if (passNumber > 0) yield* pass("10 seconds")
+        expect(yield* giveAll).toMatchObject([{ id: sent.message, used: 0, duty: { attempt: 0 } }])
+        expect(info).toEqual([expect.stringContaining(lineCto)])
+        expect(said).toEqual([])
+        expect(failing.giving.has(lineCto)).toBe(false)
+        expect(rests.has(lineCto)).toBe(false)
       }
       expect(asked).toEqual([])
-      expect(said[0]).toContain("project.yaml has no model for line-cto")
-      expect(yield* store.row("inbox", { address: lineCto })).toMatchObject({ state: "waiting" })
-      expect(yield* store.rows("outbox", { kind: "flag" })).toMatchObject([{ address: cto, subject: lineCto }])
+      expect(info[0]).toContain("project.yaml has no model for line-cto")
+      expect(yield* store.rows("inbox", { address: lineCto })).toMatchObject([{ message: sent.message, state: "waiting", attempts: 0, given_to: null }])
+      expect(yield* store.rows("flag")).toEqual([])
+      expect(yield* store.rows("outbox", { kind: "flag" })).toEqual([])
 
       const records = yield* Records
       const { value } = yield* records.get("project")
@@ -75,7 +83,41 @@ describe("giving a role what waits for it", () => {
       expect((yield* giveAll).filter(({ duty }) => duty.kind === "pending")).toHaveLength(1)
       expect(asked).toEqual(["open", expect.stringContaining("WEB-001")])
       expect(yield* store.rows("session")).toMatchObject([{ address: lineCto, role: "line-cto", effort: "medium", state: "busy" }])
+      expect(yield* store.row("inbox", { message: sent.message })).toMatchObject({ state: "given" })
+
+      yield* turnEnds(lineCto, { _tag: "Ended" })
+      yield* records.write({ by: "owner", message: "Remove the model", records: [{ kind: "project", id: "", rev: 2, value }] })
+      yield* arrives("another item", "yes", { address: lineCto })
+      yield* giveAll
+      yield* giveAll
+      expect(info).toEqual([info[0], info[0]])
+      expect(said).toEqual([])
     }).pipe(Effect.provide(team))
+  })
+
+  it.effect("a second opinion with no other model still counts as a delivery failure and flags the CTO", () => {
+    const id = "2026-12-23-second"
+    const address = Address.make(`researcher/${id}`)
+    const row = defaultProject.roles["general-cto"]!
+    const files = {
+      ...startingRecords({ roles: { "general-cto": row, researcher: row } }),
+      ...researchFile(id, "Where is it?", { asked_by: cto, model: "other" })
+    }
+    const { info, layer, said } = world({ opens: true, records: { files } })
+    return Effect.gen(function*() {
+      yield* setClock()
+      const store = yield* Store
+      const { failing } = yield* AtWork
+      yield* arrives("Look again", "yes", { address })
+      for (let times = 1; times <= 3; times++) {
+        yield* giveAll
+        expect(failing.giving.get(address)?.times).toBe(times)
+        expect(yield* store.rows("outbox", { kind: "flag" })).toMatchObject(times < 3 ? [] : [{ address: cto, subject: address }])
+        yield* pass("10 seconds")
+      }
+      expect(info).toEqual([])
+      expect(said).toEqual(Array(3).fill(`something of ${address} was not given: ${address}: project.yaml has no other model than the one of ${cto}`))
+    }).pipe(Effect.provide(layer))
   })
 
   it.effect("gives nothing of a request that waits for its own limit, and gives the rest", () => {

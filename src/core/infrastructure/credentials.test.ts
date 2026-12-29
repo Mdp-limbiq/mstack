@@ -9,6 +9,7 @@ import { Day } from "../schema/ids.ts"
 import { Files, Processes } from "../services/platform.ts"
 import { Computer, layerTeam } from "../stages/fixtures/team.ts"
 import { closeToolsHere, credentialDates, productionNames } from "./credentials.ts"
+import { datesOf } from "./dates.ts"
 
 // `record put credentials`, in the real branch of a project, with a home that is made for it.
 
@@ -56,6 +57,14 @@ describe("the inventory of credentials", () => {
     })
     expect(credentialDates(more, Day.make("2027-03-01")).coming).toHaveLength(1)
     expect(productionNames(more)).toEqual(["DATABASE_URL", "OLD_KEY"])
+  }))
+
+  test("writes a credential with no date from the owner and never marks it due", Effect.gen(function*() {
+    expect(yield* put(inventory([{ ...row, rotation: { due: null } }]))).toMatchObject({ kind: "credentials", rev: 1 })
+    const { header } = (yield* find("credentials"))!.value
+    expect(header.credentials[0]!.rotation).toEqual({ due: null })
+    expect(credentialDates(header, Day.make("2099-12-31"))).toEqual({ count: 1, passed: [], coming: [] })
+    expect(yield* datesOf).toEqual([])
   }))
 
   test("refuses one with no date, with no log or with a value, each by its name, and writes nothing", Effect.gen(function*() {

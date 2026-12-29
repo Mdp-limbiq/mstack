@@ -9,6 +9,14 @@ import { nowTime } from "./check-text.ts"
 import { requestsOf } from "./intents.ts"
 import { toConfirm } from "./marks.ts"
 
+/** The next action for the owner, shared by status and progress. */
+export const requestWait = ({ value }: KeptRecord<"request">) => {
+  const { state } = value.header
+  if (state === "done") return "try"
+  if (state === "accepted" || state === "withdrawn" || toConfirm(value) === undefined) return undefined
+  return state === "draft" ? "confirm" : "limit"
+}
+
 /** Noon of the day of its name, so that it is that day where the owner is too, and never an hour that did not come yet. */
 const dayOf = (id: string) =>
   Effect.map(nowTime, (now) => {

@@ -35,6 +35,8 @@ export class AtWork extends Context.Service<AtWork, {
   /** The next reminder of this attempt. A new duty or another message can still start a turn. */
   readonly remindAt: Map<Uuid, number>
   readonly rests: Map<Address, Rest>
+  /** Addresses whose wait for a model was logged, until a turn starts. */
+  readonly waitingForModel: Set<Address>
   /** What fails each time for an address: since when, and how many times in a row. */
   readonly failing: Readonly<Record<"giving" | "turn", Map<Address, { readonly since: number; readonly times: number }>>>
   /** dsh's schedule and the loop may open the same session at once, and its log has one writer. */
@@ -66,6 +68,7 @@ export const layerAtWork = Layer.effect(AtWork, Effect.gen(function*() {
     refused: new Set(),
     remindAt: new Map(),
     rests: new Map(),
+    waitingForModel: new Set(),
     failing: { giving: new Map(), turn: new Map() },
     opening: yield* Semaphore.make(1),
     shortened: new Map(),

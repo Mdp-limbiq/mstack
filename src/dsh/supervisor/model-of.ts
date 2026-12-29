@@ -10,6 +10,9 @@ import type { RoleChoice } from "../../core/schema/records/project.ts"
 import { Records } from "../../core/services/records.ts"
 import { Stages } from "../../core/services/stages.ts"
 
+/** The owner has yet to choose a model for this role. */
+export class MissingModelRow extends Unavailable {}
+
 /** What the table of the project says for a role in a change. What is said later wins. */
 export const modelOf = Effect.fnUntraced(function*(address: Address, role: TeamRole, change: ChangeName | null) {
   const records = yield* Records
@@ -23,7 +26,7 @@ export const modelOf = Effect.fnUntraced(function*(address: Address, role: TeamR
     return { model: other.model, effort: other.effort, pool: other.pool }
   }
   const row = roleRow(project, role, "line" in parts ? parts.line : facts?.change?.line)
-  if (row === undefined) return yield* new Unavailable({ needs: address, says: `project.yaml has no model for ${role}` })
+  if (row === undefined) return yield* new MissingModelRow({ needs: address, says: `project.yaml has no model for ${role}` })
   const choices: Array<RoleChoice | undefined> = []
   if (facts?.change !== undefined) {
     const { kind, touches } = facts.change

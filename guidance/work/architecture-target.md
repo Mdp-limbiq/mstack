@@ -24,7 +24,7 @@ One server answers 200 requests a second, measured. A shop makes 2 in its busies
 
 There may be few stages, or one. Detail the current one and the next move, and give a line to the rest. Say what is thrown away later on purpose, at which stage, and the seam that makes it cheap: never what holds data or a contract. A trigger is a measure, its unit, where it is read, and two values: `near`, early enough to build the move, and `full`. The program reads the measures at the hour that the target says, and tells the infrastructure CTO when one is near.
 
-Decide too which checks go in the quick suite, that every writer waits for, and which only in the full one.
+Decide too which checks go in the quick suite, that every writer waits for, and which only in the full one. The guide `checks` says how to choose.
 
 ## Empty forms
 

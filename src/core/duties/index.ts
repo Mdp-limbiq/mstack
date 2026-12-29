@@ -76,6 +76,8 @@ const waitsOf = (shared: Shared, kind: DutyKind, owing: AnyOwing): WaitsFor | nu
   if (!dutyKinds[kind].waitsForReply) return null
   const item = itemOf(shared, kind, subject)
   if (item !== undefined && shared.blockedByOwner.has(item.id)) return "owner"
+  // The writer and reviewer wait for the CTO who can unblock the item.
+  if (item?.state === "blocked" && dutyKinds[kind].direct) return "cto"
   if (dutyKinds[kind].requestState === "confirmed" && [...shared.items.values()].some(({ id, request }) => request === subject && shared.blockedByOwner.has(id))) return "owner"
   return shared.waitsForReply(owing.address, owing.since) ? "reply" : null
 }
@@ -100,7 +102,7 @@ const make = Effect.gen(function*() {
       const row = yield* store.row("duty_state", { duty: id, revision })
       const waits = shared.heldBy({ ...one, passed_to: row?.passed_to ?? null }) !== undefined
         ? "limit" as const
-        : row !== undefined && row.passed_to !== null
+        : row !== undefined && (row.passed_to !== null || (kind === "pending" && row.given > 0))
         ? "cto" as const
         : waitsOf(shared, kind, one) ?? (keptWaits.has(row?.waits_for ?? null) ? row!.waits_for : null)
       const item = itemOf(shared, kind, one.subject)

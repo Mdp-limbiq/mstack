@@ -27,6 +27,17 @@ const failure = <A, E>(work: Effect.Effect<A, E>) => Effect.flip(work) as Effect
 const agentsOf = ({ home }: Computer) => join(home, "Library", "LaunchAgents")
 const plist = (computer: Computer, name: string) => join(agentsOf(computer), `com.mstack.${name}.plist`)
 
+/** The copy that npx runs and puts first on PATH, separate from the one npm installs. */
+const throughNpx = (computer: Computer, bin = computer.bin) => {
+  const version = "2.1.0"
+  const modules = join(computer.root, "_npx", "x", "node_modules")
+  const releaseRoot = join(modules, "mstack")
+  cpSync(computer.releaseOf(version).root, releaseRoot, { recursive: true })
+  mkdirSync(join(modules, ".bin"))
+  symlinkSync(join(releaseRoot, "dist", "mstack.mjs"), join(modules, ".bin", "mstack"))
+  return { version, releaseRoot, path: `${modules}/.bin:${bin}` }
+}
+
 /** The projects that launchd ended before their turns had. The notifier has none. */
 const cutIn = ({ mac }: Computer) => mac.cut.filter((label) => label !== "com.mstack.notifier")
 
@@ -120,6 +131,15 @@ describe("mstack setup", () => {
       expect(service!.says).toContain("<string>supervise</string>")
       expect(of(rows, "Codex")[0]!.says).toContain("mstack hook start --tool codex")
       for (const { fix, state } of rows) expect(state !== "missing" || fix !== undefined).toBe(true)
+    }))
+
+  it.live("--install through npx refuses before writing either service", () =>
+    Effect.gen(function*() {
+      const computer = yield* makeComputer()
+      const error = yield* failure(computer.run({ install: true }, throughNpx(computer)))
+      expect(error).toMatchObject({ _tag: "Misused", message: expect.stringMatching(/npm install -g.*mstack setup --install/) })
+      expect(existsSync(agentsOf(computer))).toBe(false)
+      expect(computer.mac.loaded.size).toBe(0)
     }))
 
   it.live("--install leaves all of it there, and called again it touches nothing", () =>
@@ -590,6 +610,51 @@ describe("mstack setup --upgrade", () => {
   const allLoaded = ["com.mstack.agenda", "com.mstack.facturas", "com.mstack.notifier"]
   const loadedIn = ({ mac }: Computer) => [...mac.loaded.keys()].sort()
   const receiptOf = (computer: Computer) => JSON.parse(computer.read(".mstack/setup.json")) as Record<string, unknown>
+
+  it.live("through npx installs the new release and runs both services from the prefix", () =>
+    Effect.gen(function*() {
+      const computer = yield* makeComputer()
+      yield* computer.run({ install: true })
+      const next = throughNpx(computer)
+      expect(code(yield* computer.run({ upgrade: true }, next))).toBe(0)
+      expect(computer.npm().filter((one) => one.startsWith("install --global "))).toHaveLength(1)
+      expect(computer.linked()).toBe(computer.releaseOf(next.version).program)
+      for (const name of ["facturas", "notifier"]) {
+        const service = readFileSync(plist(computer, name), "utf8")
+        expect(service).toContain(`<string>${computer.linked()}</string>`)
+        expect(service).not.toContain("_npx")
+      }
+    }))
+
+  it.live("through npx goes back when npm succeeds but the shell still finds the old release", () =>
+    Effect.gen(function*() {
+      const computer = yield* makeComputer()
+      yield* computer.run({ install: true })
+      const before = everything(agentsOf(computer))
+      const other = join(computer.root, "other")
+      mkdirSync(other)
+      symlinkSync(computer.linked(), join(other, "mstack"))
+      const next = throughNpx(computer, `${other}:${computer.bin}`)
+      const error = yield* failure(computer.run({ upgrade: true }, next))
+      expect(error).toMatchObject({ _tag: "Unavailable", message: expect.stringMatching(/PATH is 2\.0\.0.*All went back to 2\.0\.0, and works/) })
+      expect(computer.npm().filter((one) => one.startsWith("install --global "))).toHaveLength(1)
+      expect(receiptOf(computer)).toMatchObject({ release: "2.0.0", stopping: [], upgrade: null })
+      expect(everything(agentsOf(computer))).toEqual(before)
+    }))
+
+  it.live("when only npm and npx supply mstack, explains how to fix PATH and never falls back to the cache", () =>
+    Effect.gen(function*() {
+      const computer = yield* makeComputer()
+      yield* computer.run({ install: true })
+      const local = join(computer.root, "node_modules", ".bin")
+      mkdirSync(local, { recursive: true })
+      symlinkSync(computer.releaseOf("2.1.0").program, join(local, "mstack"))
+      symlinkSync(join(computer.bin, "npm"), join(local, "npm"))
+      const next = throughNpx(computer, local)
+      const error = yield* failure(computer.run({ upgrade: true }, next))
+      expect(error).toMatchObject({ _tag: "Unavailable", message: expect.stringMatching(/npm (config get )?prefix.*PATH/) })
+      for (const name of ["facturas", "notifier"]) expect(readFileSync(plist(computer, name), "utf8")).not.toContain("_npx")
+    }))
 
   it.live("when npm cannot install, starts all again as they were, and asks npm for nothing more", () =>
     Effect.gen(function*() {

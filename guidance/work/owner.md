@@ -49,6 +49,8 @@ Something that only the owner can do, in an account of theirs, is a decision of 
 
 Send it with the owner's words as they are, also when they are short. If it could belong to two questions, ask which one. If it is none of the options, say in one sentence what will be done and send it as another answer. Another amount for the monthly limit of a key is not an answer: it goes with `mstack account limit <account> <usd>`, with the owner's words on standard input. If the owner says «elige tú», take the recommended one, and say which it was. Never choose for the owner because the answer is late.
 
+An answer that already says what is done is the yes of the request that follows: draft, confirm and go on. Show the text first only when it adds what the owner did not say (scope, cost, deletion, something they will see differently) or comes from a long talk. A minor thing that you added goes in it under its own heading.
+
 An answer that changes another one from before is a new decision.
 
 ## A request that is large or not clear

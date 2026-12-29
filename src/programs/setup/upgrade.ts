@@ -6,6 +6,7 @@ import { Files, Platform } from "../../core/services/platform.ts"
 import { Stores } from "../../core/services/store.ts"
 import { copyStores, isChanged, putBack, storeOf } from "./copies.ts"
 import type { Replaced } from "./copies.ts"
+import { inNpx } from "./here.ts"
 import { Installed, releaseOfPath } from "./installed.ts"
 import type { Release } from "./installed.ts"
 import { holdComputer, holdIsolation, makeKeyFolders, nowText, putHooks, recordTools, startedRow } from "./install.ts"
@@ -44,8 +45,9 @@ const inOrder = (projects: ReadonlyArray<Working>): ReadonlyArray<Served> => [..
 
 const programNow = Effect.fnUntraced(function*(version: string) {
   const now = yield* releaseOfPath
-  if (now?.version === version) return now
-  return yield* new Unavailable({ needs: `mstack ${version}`, says: `npm installed it, and \`mstack\` of the PATH is ${now === undefined ? "nothing" : `${now.version}, in ${now.root}`}` })
+  if (now === undefined) return yield* new Unavailable({ needs: `mstack ${version}`, says: (yield* texts).upgrade.noPath })
+  if (now.version === version) return now
+  return yield* new Unavailable({ needs: `mstack ${version}`, says: `npm installed it, and \`mstack\` of the PATH is ${now.version}, in ${now.root}` })
 })
 
 /**
@@ -176,7 +178,8 @@ export const upgrade = Effect.gen(function*() {
   let folder = ""
   /** By this upgrade, and not by its way back. */
   const put: Array<Replaced> = []
-  let change: Change = { from, projects, runsWith: receipt.runsWith, kept: older, others: [...(installed === undefined ? [] : [installed]), release] }
+  // The copy that npx made for this call never starts a service, also on the way back
+  let change: Change = { from, projects, runsWith: receipt.runsWith, kept: older, others: [...(installed === undefined ? [] : [installed]), ...(inNpx(release.program) ? [] : [release])] }
   const work = Effect.gen(function*() {
     yield* endAll(projects)
     const name = `${(yield* nowText).replace(/[:.]/g, "-")}-${from}-${release.version}`
